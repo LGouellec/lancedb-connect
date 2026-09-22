@@ -1,0 +1,259 @@
+use lancedb::query::{ExecutableQuery, QueryBase, Select};
+
+use crate::convert::{arrow_to_schema, collect_json_rows, rows_to_record_batch};
+use crate::error::{Error, LanceDbBindingError};
+use crate::index::Index;
+use crate::types::{
+    AddOptions, AddResult, ColumnUpdate, CreateIndexOptions, DeleteResult, IndexInfo,
+    QueryOptions, SchemaField, UpdateOptions, UpdateResult, VectorQueryOptions,
+};
+use crate::validation::{validate_columns, validate_rows, validate_vector};
+
+/// A handle to a LanceDB table.
+///
+/// Created with [`crate::Connection::open_table`],
+/// [`crate::Connection::create_table`], or
+/// [`crate::Connection::create_empty_table`].
+#[derive(uniffi::Object)]
+pub struct Table {
+    inner: lancedb::Table,
+}
+
+impl Table {
+    pub(crate) fn new(inner: lancedb::Table) -> Self {
+        Self { inner }
+    }
+}
+
+#[uniffi::export]
+impl Table {
+    /// Returns the table's name.
+    pub fn name(&self) -> String {
+        self.inner.name().to_string()
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Table {
+    /// Returns the table's schema.
+    pub async fn schema(&self) -> Result<Vec<SchemaField>, Error> {
+        let schema = self.inner.schema().await?;
+        arrow_to_schema(&schema)
+    }
+
+    /// Counts every row in the table.
+    pub async fn count_rows(&self) -> Result<u64, Error> {
+        Ok(self.inner.count_rows(None).await? as u64)
+    }
+
+    /// Counts rows matching a SQL filter.
+    pub async fn count_rows_with_filter(&self, filter: String) -> Result<u64, Error> {
+        Ok(self.inner.count_rows(Some(filter)).await? as u64)
+    }
+
+    /// Appends rows to the table.
+    ///
+    /// Each entry of `rows_json` is one row, encoded as a JSON object whose
+    /// keys match the table's column names.
+    pub async fn add(&self, rows_json: Vec<String>) -> Result<AddResult, Error> {
+        validate_rows(&rows_json)?;
+        let schema = self.inner.schema().await?;
+        let batch = rows_to_record_batch(schema, &rows_json)?;
+        let result = self.inner.add(batch).execute().await?;
+        Ok(result.into())
+    }
+
+    /// Adds rows to the table using custom options (e.g. overwrite instead
+    /// of append).
+    pub async fn add_with_options(
+        &self,
+        rows_json: Vec<String>,
+        options: AddOptions,
+    ) -> Result<AddResult, Error> {
+        validate_rows(&rows_json)?;
+        let schema = self.inner.schema().await?;
+        let batch = rows_to_record_batch(schema, &rows_json)?;
+        let result = self
+            .inner
+            .add(batch)
+            .mode(options.mode.into())
+            .execute()
+            .await?;
+        Ok(result.into())
+    }
+
+    /// Deletes rows matching a SQL predicate.
+    pub async fn delete(&self, predicate: String) -> Result<DeleteResult, Error> {
+        let result = self.inner.delete(&predicate).await?;
+        Ok(result.into())
+    }
+
+    /// Updates every row, setting each listed column to its expression.
+    pub async fn update(&self, columns: Vec<ColumnUpdate>) -> Result<UpdateResult, Error> {
+        if columns.is_empty() {
+            return Err(LanceDbBindingError::EmptyColumnList.into());
+        }
+        let mut builder = self.inner.update();
+        for column in columns {
+            builder = builder.column(column.column, column.expression);
+        }
+        let result = builder.execute().await?;
+        Ok(result.into())
+    }
+
+    /// Updates rows matching a filter, setting each listed column to its
+    /// expression.
+    pub async fn update_with_options(
+        &self,
+        columns: Vec<ColumnUpdate>,
+        options: UpdateOptions,
+    ) -> Result<UpdateResult, Error> {
+        if columns.is_empty() {
+            return Err(LanceDbBindingError::EmptyColumnList.into());
+        }
+        let mut builder = self.inner.update();
+        for column in columns {
+            builder = builder.column(column.column, column.expression);
+        }
+        if let Some(filter) = options.filter {
+            builder = builder.only_if(filter);
+        }
+        let result = builder.execute().await?;
+        Ok(result.into())
+    }
+
+    /// Creates an index on `columns`.
+    pub async fn create_index(&self, columns: Vec<String>, index: Index) -> Result<(), Error> {
+        validate_columns(&columns)?;
+        let column_refs: Vec<&str> = columns.iter().map(String::as_str).collect();
+        self.inner
+            .create_index(&column_refs, index.into_core())
+            .execute()
+            .await?;
+        Ok(())
+    }
+
+    /// Creates an index on `columns` using custom options (name, replace,
+    /// train).
+    pub async fn create_index_with_options(
+        &self,
+        columns: Vec<String>,
+        index: Index,
+        options: CreateIndexOptions,
+    ) -> Result<(), Error> {
+        validate_columns(&columns)?;
+        let column_refs: Vec<&str> = columns.iter().map(String::as_str).collect();
+        let mut builder = self
+            .inner
+            .create_index(&column_refs, index.into_core())
+            .replace(options.replace)
+            .train(options.train);
+        if let Some(name) = options.name {
+            builder = builder.name(name);
+        }
+        builder.execute().await?;
+        Ok(())
+    }
+
+    /// Drops an index by name.
+    pub async fn drop_index(&self, name: String) -> Result<(), Error> {
+        self.inner.drop_index(&name).await.map_err(Into::into)
+    }
+
+    /// Lists every index currently configured on the table.
+    pub async fn list_indices(&self) -> Result<Vec<IndexInfo>, Error> {
+        let indices = self.inner.list_indices().await?;
+        Ok(indices
+            .into_iter()
+            .map(|config| IndexInfo {
+                name: config.name,
+                columns: config.columns,
+                index_type: config.index_type.to_string(),
+            })
+            .collect())
+    }
+
+    /// Runs a plain (non-vector) query over the table, returning every
+    /// matching row.
+    pub async fn query(&self) -> Result<Vec<String>, Error> {
+        let stream = self.inner.query().execute().await?;
+        collect_json_rows(stream).await
+    }
+
+    /// Runs a plain (non-vector) query with a filter, projection, and/or
+    /// row limit.
+    pub async fn query_with_options(&self, options: QueryOptions) -> Result<Vec<String>, Error> {
+        let mut query = self.inner.query();
+        if let Some(filter) = options.filter {
+            query = query.only_if(filter);
+        }
+        if let Some(columns) = options.select_columns {
+            validate_columns(&columns)?;
+            query = query.select(Select::columns(&columns));
+        }
+        if let Some(limit) = options.limit {
+            query = query.limit(limit as usize);
+        }
+        let stream = query.execute().await?;
+        collect_json_rows(stream).await
+    }
+
+    /// Runs a nearest-neighbor vector search against `vector`, using
+    /// LanceDB's defaults (top 10 by L2 distance).
+    pub async fn vector_search(&self, vector: Vec<f32>) -> Result<Vec<String>, Error> {
+        validate_vector(&vector)?;
+        let query = self.inner.vector_search(vector)?;
+        let stream = query.execute().await?;
+        collect_json_rows(stream).await
+    }
+
+    /// Runs a nearest-neighbor vector search against `vector` with custom
+    /// options (filter, projection, limit, probing, distance metric, ...).
+    pub async fn vector_search_with_options(
+        &self,
+        vector: Vec<f32>,
+        options: VectorQueryOptions,
+    ) -> Result<Vec<String>, Error> {
+        validate_vector(&vector)?;
+        let mut query = self.inner.vector_search(vector)?;
+        if let Some(column) = options.column {
+            query = query.column(&column);
+        }
+        if let Some(nprobes) = options.nprobes {
+            query = query.nprobes(nprobes as usize);
+        }
+        if let Some(refine_factor) = options.refine_factor {
+            query = query.refine_factor(refine_factor);
+        }
+        if let Some(distance_type) = options.distance_type {
+            query = query.distance_type(distance_type.into());
+        }
+        if let Some(filter) = options.filter {
+            query = query.only_if(filter);
+        }
+        if let Some(columns) = options.select_columns {
+            validate_columns(&columns)?;
+            query = query.select(Select::columns(&columns));
+        }
+        if let Some(limit) = options.limit {
+            query = query.limit(limit as usize);
+        }
+        let stream = query.execute().await?;
+        collect_json_rows(stream).await
+    }
+
+    /// Returns the table's current version number.
+    pub async fn version(&self) -> Result<u64, Error> {
+        self.inner.version().await.map_err(Into::into)
+    }
+
+    /// Checks out a specific version of the table (read-only time travel).
+    pub async fn checkout(&self, version: u64) -> Result<(), Error> {
+        self.inner.checkout(version).await.map_err(Into::into)
+    }
+
+    /// Checks out the latest version of the table.
+    pub async fn checkout_latest(&self) -> Result<(), Error> {
+        self.inner.checkout_latest().await.map_err(Into::into)
+    }
+}

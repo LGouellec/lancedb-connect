@@ -1,0 +1,143 @@
+using Interop = LanceDb.Interop;
+
+namespace LanceDb;
+
+/// <summary>
+/// A handle to a LanceDB table.
+///
+/// Created with <see cref="Connection.OpenTableAsync"/>, <see cref="Connection.CreateTableAsync"/>,
+/// or <see cref="Connection.CreateEmptyTableAsync"/>.
+/// </summary>
+public sealed class Table : IDisposable
+{
+    private readonly Interop.Table _inner;
+
+    internal Table(Interop.Table inner)
+    {
+        _inner = inner;
+    }
+
+    /// <summary>The table's name.</summary>
+    public string Name => _inner.Name();
+
+    /// <summary>The table's schema.</summary>
+    public async Task<SchemaField[]> SchemaAsync()
+    {
+        var fields = await Guard.RunAsync(() => _inner.Schema());
+        var result = new SchemaField[fields.Length];
+        for (var i = 0; i < fields.Length; i++)
+        {
+            result[i] = SchemaField.FromInterop(fields[i]);
+        }
+        return result;
+    }
+
+    /// <summary>Counts every row in the table.</summary>
+    public Task<ulong> CountRowsAsync() => Guard.RunAsync(() => _inner.CountRows());
+
+    /// <summary>Counts rows matching a SQL filter.</summary>
+    public Task<ulong> CountRowsWithFilterAsync(string filter) =>
+        Guard.RunAsync(() => _inner.CountRowsWithFilter(filter));
+
+    /// <summary>
+    /// Appends rows to the table. Each entry of <paramref name="rowsJson"/> is one row, encoded
+    /// as a JSON object whose keys match the table's column names.
+    /// </summary>
+    public async Task<AddResult> AddAsync(IReadOnlyList<string> rowsJson) =>
+        AddResult.FromInterop(await Guard.RunAsync(() => _inner.Add(rowsJson.ToArray())));
+
+    /// <summary>Adds rows to the table using custom options (e.g. overwrite instead of append).</summary>
+    public async Task<AddResult> AddWithOptionsAsync(IReadOnlyList<string> rowsJson, AddOptions options) =>
+        AddResult.FromInterop(
+            await Guard.RunAsync(() => _inner.AddWithOptions(rowsJson.ToArray(), options.ToInterop()))
+        );
+
+    /// <summary>Deletes rows matching a SQL predicate.</summary>
+    public async Task<DeleteResult> DeleteAsync(string predicate) =>
+        DeleteResult.FromInterop(await Guard.RunAsync(() => _inner.Delete(predicate)));
+
+    /// <summary>Updates every row, setting each listed column to its expression.</summary>
+    public async Task<UpdateResult> UpdateAsync(IReadOnlyList<ColumnUpdate> columns) =>
+        UpdateResult.FromInterop(await Guard.RunAsync(() => _inner.Update(ToInterop(columns))));
+
+    /// <summary>Updates rows matching a filter, setting each listed column to its expression.</summary>
+    public async Task<UpdateResult> UpdateWithOptionsAsync(
+        IReadOnlyList<ColumnUpdate> columns,
+        UpdateOptions options
+    ) =>
+        UpdateResult.FromInterop(
+            await Guard.RunAsync(() => _inner.UpdateWithOptions(ToInterop(columns), options.ToInterop()))
+        );
+
+    /// <summary>Creates an index on <paramref name="columns"/>.</summary>
+    public Task CreateIndexAsync(IReadOnlyList<string> columns, IndexSpec index) =>
+        Guard.RunAsync(() => _inner.CreateIndex(columns.ToArray(), index.ToInterop()));
+
+    /// <summary>Creates an index on <paramref name="columns"/> using custom options (name, replace, train).</summary>
+    public Task CreateIndexWithOptionsAsync(
+        IReadOnlyList<string> columns,
+        IndexSpec index,
+        CreateIndexOptions options
+    ) =>
+        Guard.RunAsync(
+            () => _inner.CreateIndexWithOptions(columns.ToArray(), index.ToInterop(), options.ToInterop())
+        );
+
+    /// <summary>Drops an index by name.</summary>
+    public Task DropIndexAsync(string name) => Guard.RunAsync(() => _inner.DropIndex(name));
+
+    /// <summary>Lists every index currently configured on the table.</summary>
+    public async Task<IndexInfo[]> ListIndicesAsync()
+    {
+        var indices = await Guard.RunAsync(() => _inner.ListIndices());
+        var result = new IndexInfo[indices.Length];
+        for (var i = 0; i < indices.Length; i++)
+        {
+            result[i] = IndexInfo.FromInterop(indices[i]);
+        }
+        return result;
+    }
+
+    /// <summary>Runs a plain (non-vector) query over the table, returning every matching row as JSON.</summary>
+    public Task<string[]> QueryAsync() => Guard.RunAsync(() => _inner.Query());
+
+    /// <summary>Runs a plain (non-vector) query with a filter, projection, and/or row limit.</summary>
+    public Task<string[]> QueryWithOptionsAsync(QueryOptions options) =>
+        Guard.RunAsync(() => _inner.QueryWithOptions(options.ToInterop()));
+
+    /// <summary>
+    /// Runs a nearest-neighbor vector search against <paramref name="vector"/>, using LanceDB's
+    /// defaults (top 10 by L2 distance). Rows are returned as JSON.
+    /// </summary>
+    public Task<string[]> VectorSearchAsync(float[] vector) =>
+        Guard.RunAsync(() => _inner.VectorSearch(vector));
+
+    /// <summary>
+    /// Runs a nearest-neighbor vector search against <paramref name="vector"/> with custom options
+    /// (filter, projection, limit, probing, distance metric, ...).
+    /// </summary>
+    public Task<string[]> VectorSearchWithOptionsAsync(float[] vector, VectorQueryOptions options) =>
+        Guard.RunAsync(() => _inner.VectorSearchWithOptions(vector, options.ToInterop()));
+
+    /// <summary>The table's current version number.</summary>
+    public Task<ulong> VersionAsync() => Guard.RunAsync(() => _inner.Version());
+
+    /// <summary>Checks out a specific version of the table (read-only time travel).</summary>
+    public Task CheckoutAsync(ulong version) => Guard.RunAsync(() => _inner.Checkout(version));
+
+    /// <summary>Checks out the latest version of the table.</summary>
+    public Task CheckoutLatestAsync() => Guard.RunAsync(() => _inner.CheckoutLatest());
+
+    private static Interop.ColumnUpdate[] ToInterop(IReadOnlyList<ColumnUpdate> columns)
+    {
+        var result = new Interop.ColumnUpdate[columns.Count];
+        for (var i = 0; i < columns.Count; i++)
+        {
+            result[i] = columns[i].ToInterop();
+        }
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public void Dispose() => _inner.Dispose();
+}

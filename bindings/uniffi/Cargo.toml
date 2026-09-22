@@ -1,0 +1,28 @@
+[package]
+name = "lancedb-uniffi"
+description = "UniFFI bindings for LanceDB"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "lancedb_uniffi"
+crate-type = ["cdylib", "staticlib"]
+doc = false
+bench = false
+
+[dependencies]
+arrow-array = "58.0.0"
+arrow-json = "58.0.0"
+arrow-schema = "58.0.0"
+futures = "0.3"
+lancedb = { version = "0.39.0", features = ["remote"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1.23", features = ["macros", "rt-multi-thread", "sync"] }
+uniffi = { version = "0.31", features = ["tokio"] }
+
+[dev-dependencies]
+tokio = { version = "1.23", features = ["macros", "rt-multi-thread", "sync", "test-util"] }

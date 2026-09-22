@@ -1,0 +1,9 @@
+# UniFFI bindgen configuration.
+
+[bindings.java]
+package_name = "com.lancedb.uniffi"
+cdylib_name = "lancedb_uniffi"
+
+[bindings.csharp]
+namespace = "LanceDb.Interop"
+cdylib_name = "lancedb_uniffi"

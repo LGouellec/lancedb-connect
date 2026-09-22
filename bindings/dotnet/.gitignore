@@ -1,0 +1,4 @@
+bin/
+obj/
+src/LanceDbLauncher/lancedb-data/
+runtimes/

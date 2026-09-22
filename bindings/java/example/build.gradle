@@ -1,0 +1,24 @@
+plugins {
+    id "application"
+}
+
+application {
+    mainClass = "com.lancedb.example.Main"
+}
+
+dependencies {
+    implementation project(":lancedb-uniffi")
+    // Not required by the generated code itself (it loads the native library via
+    // java.lang.foreign, not JNA), but kept on the classpath to match the dependency
+    // lancedb-uniffi builds and tests against.
+    runtimeOnly "net.java.dev.jna:jna:5.18.1"
+}
+
+def repoRoot = rootProject.ext.repoRoot
+def nativeLibDir = new File(repoRoot, "target/debug")
+
+tasks.named("run") {
+    dependsOn ":lancedb-uniffi:buildNativeLibrary"
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("java.library.path", nativeLibDir.absolutePath)
+}
