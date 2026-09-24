@@ -20,6 +20,16 @@ public sealed class Table : IDisposable
     /// <summary>The table's name.</summary>
     public string Name => _inner.Name();
 
+    /// <summary>
+    /// Returns this table's embedding registry, shared with the connection that opened or
+    /// created it. Register an <see cref="EmbeddingFunction"/> with it (under the name an
+    /// existing embedding column on this table was defined with) before calling
+    /// <see cref="AddAsync"/> on a table that was created with
+    /// <see cref="Connection.CreateTableWithEmbeddingsAsync"/> elsewhere -- e.g. from a
+    /// different connection or process, whose registry starts out empty.
+    /// </summary>
+    public EmbeddingRegistry EmbeddingRegistry() => new(_inner.EmbeddingRegistry());
+
     /// <summary>The table's schema.</summary>
     public async Task<SchemaField[]> SchemaAsync()
     {

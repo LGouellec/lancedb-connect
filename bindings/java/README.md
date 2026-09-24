@@ -26,7 +26,12 @@ Unlike the Rust crate this wraps, this Java layer has been generated and exercis
 environment this was drafted in: `cargo build --release` for `lancedb-uniffi`, `uniffi-bindgen-java` against
 the resulting `liblancedb_uniffi.dylib`, then a real JUnit run (`connect`, `createTable`/`createEmptyTable`,
 `add`, `query`/`queryWithOptions`, `vectorSearch`, `createIndex`/`listIndices`/`dropIndex`, `update`,
-`delete`, `dropTable`/`dropAllTables`) — all passing. See `lancedb-uniffi/src/test/java`.
+`delete`, `dropTable`/`dropAllTables`, `createTableWithEmbeddings`/`createEmptyTableWithEmbeddings` with a
+Java-implemented `EmbeddingFunction`, and `registerOpenai`/`registerBedrock`/
+`registerSentenceTransformers`/`registerCohere`/`registerGemini`/`registerIbmWatsonx` -- the
+sentence-transformers case including a real HuggingFace model download and CPU inference,
+opt-in via `-DlancedbTestSentenceTransformers=true`) — all passing. See
+`lancedb-uniffi/src/test/java`.
 
 One real limitation surfaced by that run, not a binding bug: **`Connection.renameTable` throws
 `Error.NotSupported` on LanceDB OSS** — the underlying `rename_table` call is a LanceDB Cloud/Enterprise-only
@@ -63,11 +68,25 @@ Maven:
 ## API Model
 
 - `Lancedb.connect(uri)` / `Lancedb.connectWithOptions(uri, options)` open a `Connection`
-- `Connection` creates, opens, renames, and drops `Table`s
+- `Connection` creates (`createTable`/`createEmptyTable`, or their `*WithEmbeddings` variants), opens,
+  renames, and drops `Table`s
 - `Table` exposes CRUD (`add`/`addWithOptions`, `delete`, `update`/`updateWithOptions`), querying
   (`query`/`queryWithOptions`, `vectorSearch`/`vectorSearchWithOptions`), indexing
   (`createIndex`/`createIndexWithOptions`, `dropIndex`, `listIndices`), and versioning
   (`version`, `checkout`, `checkoutLatest`)
+- `Connection.embeddingRegistry()` / `Table.embeddingRegistry()` return an `EmbeddingRegistry` (also
+  `AutoCloseable`) shared with that connection/table; `register(name, function)` on it with a Java
+  `EmbeddingFunction` implementation, then reference `name` from an `EmbeddingColumn` passed to
+  `createTableWithEmbeddings`/`createEmptyTableWithEmbeddings` -- see **Embeddings Example** below
+- `EmbeddingRegistry` also has six built-in provider methods needing no Java-side
+  `EmbeddingFunction`: `registerOpenai(name, OpenAiEmbeddingConfig)`, the async
+  `registerBedrock(name, BedrockEmbeddingConfig)`, `registerSentenceTransformers(name,
+  SentenceTransformersConfig)` (downloads a model from HuggingFace on first use; CPU-only) --
+  these three backed by real Rust implementations in `lancedb` -- and `registerCohere`/
+  `registerGemini`/`registerIbmWatsonx` (`CohereEmbeddingConfig`/`GeminiEmbeddingConfig`/
+  `IbmWatsonxEmbeddingConfig`, each requiring an explicit `dimension`), which call each
+  provider's REST API directly since `lancedb` has no Rust implementation of them -- see
+  **Built-In Provider Example** below
 - every async method returns `CompletableFuture`
 - rows cross the FFI boundary as JSON object strings, one per row (see `../uniffi/src/convert.rs`); there is
   no Arrow dependency required on the Java side
@@ -109,6 +128,130 @@ public final class Main {
                 System.out.println(nearest);
             }
         }
+    }
+}
+```
+
+## Embeddings Example
+
+Implement `EmbeddingFunction` with your own text-to-vector logic (call an embedding model or API),
+register it, then create a table with an embedding column derived from a text column. Later
+`table.add(...)` calls recompute that column automatically from the source column -- no need to
+compute or pass the vector yourself on every write.
+
+```java
+import com.lancedb.uniffi.*;
+
+import java.util.List;
+
+final class MyEmbeddingFunction implements EmbeddingFunction {
+    @Override
+    public int dimension() {
+        return 4;
+    }
+
+    @Override
+    public List<float[]> computeSourceEmbeddings(List<String> inputs) throws Error {
+        // Replace with a real embedding model or API call.
+        return inputs.stream().map(text -> new float[] {0.1f, 0.2f, 0.3f, 0.4f}).toList();
+    }
+
+    @Override
+    public float[] computeQueryEmbeddings(String query) throws Error {
+        return new float[] {0.1f, 0.2f, 0.3f, 0.4f};
+    }
+}
+
+// ...
+try (Connection connection = await(Lancedb.connect("/tmp/my-lancedb"))) {
+    try (EmbeddingRegistry registry = connection.embeddingRegistry()) {
+        registry.register("my-embedding", new MyEmbeddingFunction());
+    }
+
+    List<SchemaField> schema = List.of(
+        new SchemaField("id", new DataType.Int64(), false),
+        new SchemaField("title", new DataType.Utf8(), false));
+    List<EmbeddingColumn> embeddings =
+        List.of(new EmbeddingColumn("title", "title_embedding", "my-embedding"));
+
+    try (Table table = await(connection.createEmptyTableWithEmbeddings("items", schema, embeddings))) {
+        await(table.add(List.of("{\"id\": 1, \"title\": \"first item\"}")));
+        System.out.println(await(table.query()));
+    }
+}
+```
+
+A table opened from a different connection or process starts with an empty registry, so
+`table.embeddingRegistry().register("my-embedding", ...)` must run again there before that table's
+`add()` will succeed -- the registry lives only in this process's memory, not in the database.
+
+## Built-In Provider Example
+
+For OpenAI, AWS Bedrock, sentence-transformers, Cohere, Gemini, and IBM watsonx.ai, there's no
+need to implement `EmbeddingFunction` yourself -- `EmbeddingRegistry` has a dedicated
+`register*` method for each. The first three are backed directly by `lancedb`'s own Rust
+implementations; the last three (Cohere/Gemini/watsonx) have no Rust implementation anywhere in
+`lancedb` (only in its Python SDK), so those call each provider's REST API directly and require
+an explicit `dimension` -- there's no small fixed model list the way OpenAI/Bedrock have, and no
+API to discover a model's output size without spending a real request:
+
+```java
+try (Connection connection = await(Lancedb.connect("/tmp/my-lancedb"))) {
+    try (EmbeddingRegistry registry = connection.embeddingRegistry()) {
+        // OpenAI: sync, no network call until the first write.
+        registry.registerOpenai(
+            "openai",
+            new OpenAiEmbeddingConfig(
+                System.getenv("OPENAI_API_KEY"),
+                OpenAiEmbeddingModel.TEXT_EMBEDDING3_SMALL,
+                null,  // apiBase override
+                null   // orgId
+            ));
+
+        // Bedrock: async -- building the AWS client needs an async config load. Omit the
+        // credential fields to fall back to the standard AWS provider chain.
+        await(registry.registerBedrock(
+            "bedrock",
+            new BedrockEmbeddingConfig(
+                BedrockEmbeddingModel.TITAN_EMBEDDING,
+                "us-east-1",
+                null, null, null, null)));
+
+        // sentence-transformers: sync, but blocks while it downloads (first use only, then
+        // cached) and loads a local model. CPU-only.
+        registry.registerSentenceTransformers(
+            "local",
+            new SentenceTransformersConfig(null, null, null, null, null, null, null));
+
+        // Cohere/Gemini/IBM watsonx: sync, call the provider's REST API directly (no Rust
+        // implementation in `lancedb` itself). `dimension` is required for all three.
+        registry.registerCohere(
+            "cohere",
+            new CohereEmbeddingConfig(
+                System.getenv("COHERE_API_KEY"), "embed-english-v3.0", 1024, null, null));
+        registry.registerGemini(
+            "gemini",
+            new GeminiEmbeddingConfig(
+                System.getenv("GEMINI_API_KEY"), "text-embedding-004", 768, null, null));
+        registry.registerIbmWatsonx(
+            "watsonx",
+            new IbmWatsonxEmbeddingConfig(
+                System.getenv("WATSONX_API_KEY"),
+                "ibm/slate-125m-english-rtrvr-v2",
+                768,
+                System.getenv("WATSONX_PROJECT_ID"),
+                null,
+                null));
+    }
+
+    List<SchemaField> schema = List.of(
+        new SchemaField("id", new DataType.Int64(), false),
+        new SchemaField("title", new DataType.Utf8(), false));
+    List<EmbeddingColumn> embeddings =
+        List.of(new EmbeddingColumn("title", "title_embedding", "local"));
+
+    try (Table table = await(connection.createEmptyTableWithEmbeddings("items", schema, embeddings))) {
+        await(table.add(List.of("{\"id\": 1, \"title\": \"first item\"}")));
     }
 }
 ```

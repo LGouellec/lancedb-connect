@@ -62,6 +62,105 @@ foreach (var row in await table.VectorSearchAsync(new[] { 0.1f, 0.2f, 0.3f, 0.4f
 See `src/LanceDbLauncher/Program.cs` for a complete runnable version (create a local database, insert a
 few rows, query them back, run a vector search).
 
+## Embeddings
+
+`Connection.EmbeddingRegistry()` / `Table.EmbeddingRegistry()` return an `EmbeddingRegistry`
+(`IDisposable`, shared with that connection/table). Implement `EmbeddingFunction` with your own
+text-to-vector logic, register it, then create a table with an embedding column derived from a
+text column -- every later `Table.AddAsync(...)` recomputes that column automatically from the
+source column, no need to compute or pass the vector yourself on every write:
+
+```csharp
+using LanceDb;
+
+sealed class MyEmbeddingFunction : EmbeddingFunction
+{
+    public uint Dimension() => 4;
+
+    public float[][] ComputeSourceEmbeddings(string[] inputs) =>
+        // Replace with a real embedding model or API call.
+        inputs.Select(_ => new[] { 0.1f, 0.2f, 0.3f, 0.4f }).ToArray();
+
+    public float[] ComputeQueryEmbeddings(string query) => new[] { 0.1f, 0.2f, 0.3f, 0.4f };
+}
+
+using var connection = await Connection.ConnectAsync("./my-lancedb");
+using (var registry = connection.EmbeddingRegistry())
+{
+    registry.Register("my-embedding", new MyEmbeddingFunction());
+}
+
+var schema = new[]
+{
+    new SchemaField("id", new DataType.Int64(), Nullable: false),
+    new SchemaField("title", new DataType.Utf8(), Nullable: false),
+};
+var embeddings = new[] { new EmbeddingColumn("title", "title_embedding", "my-embedding") };
+
+using var table = await connection.CreateEmptyTableWithEmbeddingsAsync("items", schema, embeddings);
+await table.AddAsync(new[] { """{"id": 1, "title": "first item"}""" });
+```
+
+A table opened from a different connection or process starts with an empty registry, so
+`table.EmbeddingRegistry().Register("my-embedding", ...)` must run again there before that
+table's `AddAsync` will succeed -- the registry lives only in this process's memory, not in the
+database.
+
+### Built-in providers
+
+For OpenAI, AWS Bedrock, sentence-transformers, Cohere, Gemini, and IBM watsonx.ai, there's no
+need to implement `EmbeddingFunction` yourself -- `EmbeddingRegistry` has a dedicated
+`Register*` method for each. The first three are backed directly by `lancedb`'s own Rust
+implementations; Cohere/Gemini/watsonx have none (only in `lancedb`'s Python SDK), so those call
+each provider's REST API directly and require an explicit `Dimension` -- there's no small fixed
+model list the way OpenAI/Bedrock have, and no API to discover a model's output size without
+spending a real request:
+
+```csharp
+using (var registry = connection.EmbeddingRegistry())
+{
+    // OpenAI: sync, no network call until the first write.
+    registry.RegisterOpenai(
+        "openai",
+        new OpenAiEmbeddingConfig(
+            Environment.GetEnvironmentVariable("OPENAI_API_KEY")!,
+            OpenAiEmbeddingModel.TextEmbedding3Small
+        )
+    );
+
+    // Bedrock: async -- building the AWS client needs an async config load. Omit the
+    // credential fields to fall back to the standard AWS provider chain.
+    await registry.RegisterBedrockAsync(
+        "bedrock",
+        new BedrockEmbeddingConfig(BedrockEmbeddingModel.TitanEmbedding, Region: "us-east-1")
+    );
+
+    // sentence-transformers: sync, but blocks while it downloads (first use only, then
+    // cached) and loads a local model. CPU-only.
+    registry.RegisterSentenceTransformers("local", new SentenceTransformersConfig());
+
+    // Cohere/Gemini/IBM watsonx: sync, call the provider's REST API directly (no Rust
+    // implementation in `lancedb` itself). Dimension is required for all three.
+    registry.RegisterCohere(
+        "cohere",
+        new CohereEmbeddingConfig(Environment.GetEnvironmentVariable("COHERE_API_KEY")!, "embed-english-v3.0", 1024)
+    );
+    registry.RegisterGemini(
+        "gemini",
+        new GeminiEmbeddingConfig(Environment.GetEnvironmentVariable("GEMINI_API_KEY")!, "text-embedding-004", 768)
+    );
+    registry.RegisterIbmWatsonx(
+        "watsonx",
+        new IbmWatsonxEmbeddingConfig(
+            Environment.GetEnvironmentVariable("WATSONX_API_KEY")!,
+            "ibm/slate-125m-english-rtrvr-v2",
+            768,
+            Environment.GetEnvironmentVariable("WATSONX_PROJECT_ID")!
+        )
+    );
+}
+```
+
 ## Status: verified against a real build
 
 This has been generated and exercised end-to-end in the environment this was drafted in:
@@ -70,13 +169,20 @@ This has been generated and exercised end-to-end in the environment this was dra
 `src/LanceDbUnitTests` for the test list — the same coverage as the Java binding's tests, translated to
 NUnit, including the one real (non-bug) finding both bindings share: **`Connection.RenameTableAsync` throws
 `LanceDbException` on LanceDB OSS** — `rename_table` is a LanceDB Cloud/Enterprise-only feature; the
-binding passes the call through faithfully.
+binding passes the call through faithfully. `LanceDbEmbeddingTest`/`LanceDbEmbeddingProvidersTest` cover
+the embedding registry, including `RegisterOpenai`/`RegisterBedrockAsync`/`RegisterSentenceTransformers`/
+`RegisterCohere`/`RegisterGemini`/`RegisterIbmWatsonx` — the sentence-transformers case was actually run
+(opt-in via the `LANCEDB_TEST_SENTENCE_TRANSFORMERS=true` environment variable), downloading and running
+a real HuggingFace model.
 
 One thing to know if you build fresh: `src/LanceDb/runtimes/osx-arm64/native/liblancedb_uniffi.dylib` (the
 committed native library, mirroring the reference's committed `.dylib`) is large — LanceDB's dependency
-tree (Arrow, DataFusion, Lance) is much heavier than SlateDB's, so the built library is ~250MB versus
-SlateDB's much smaller one. If you'd rather not carry that in git history, `.gitignore` it and always
-regenerate via `./generate-binding.sh` instead of committing it.
+tree (Arrow, DataFusion, Lance) is much heavier than SlateDB's, so the built library was already ~90MB
+before the embedding registry existed. Backporting the built-in OpenAI/Bedrock/sentence-transformers
+providers (see **Embeddings** above) roughly doubled that: it's ~193MB stripped now, dominated by
+`candle`/`tokenizers`/`hf-hub` (sentence-transformers) — OpenAI and Bedrock contribute comparatively
+little. If you'd rather not carry that in git history, `.gitignore` it and always regenerate via
+`./generate-binding.sh` instead of committing it.
 
 ## Building
 

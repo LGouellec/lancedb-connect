@@ -73,6 +73,60 @@ public sealed class Connection : IDisposable
         );
 
     /// <summary>
+    /// Creates a new table with <paramref name="schema"/>, populated with <paramref name="rowsJson"/>,
+    /// computing one or more embedding columns from source columns as the data is written.
+    ///
+    /// Each entry of <paramref name="embeddings"/> names a source column in <paramref name="schema"/>
+    /// and an embedding function previously registered with <see cref="EmbeddingRegistry"/> (by
+    /// name); the computed vector is stored in the named destination column, which must
+    /// <b>not</b> itself appear in <paramref name="schema"/> -- it is derived. Subsequent
+    /// <see cref="Table.AddAsync"/> calls on the returned table recompute this column
+    /// automatically from the same source column.
+    /// </summary>
+    public async Task<Table> CreateTableWithEmbeddingsAsync(
+        string name,
+        IReadOnlyList<SchemaField> schema,
+        IReadOnlyList<string> rowsJson,
+        IReadOnlyList<EmbeddingColumn> embeddings
+    ) =>
+        new(
+            await Guard.RunAsync(
+                () =>
+                    _inner.CreateTableWithEmbeddings(
+                        name,
+                        ToInterop(schema),
+                        rowsJson.ToArray(),
+                        ToInterop(embeddings)
+                    )
+            )
+        );
+
+    /// <summary>
+    /// Creates a new, empty table with <paramref name="schema"/>, with one or more embedding
+    /// columns computed from source columns as data is later added. See
+    /// <see cref="CreateTableWithEmbeddingsAsync"/> for how <paramref name="embeddings"/> is
+    /// interpreted.
+    /// </summary>
+    public async Task<Table> CreateEmptyTableWithEmbeddingsAsync(
+        string name,
+        IReadOnlyList<SchemaField> schema,
+        IReadOnlyList<EmbeddingColumn> embeddings
+    ) =>
+        new(
+            await Guard.RunAsync(
+                () => _inner.CreateEmptyTableWithEmbeddings(name, ToInterop(schema), ToInterop(embeddings))
+            )
+        );
+
+    /// <summary>
+    /// Returns this connection's embedding registry, shared with every table it opens or
+    /// creates. Register an <see cref="EmbeddingFunction"/> with it before creating a table
+    /// with <see cref="CreateTableWithEmbeddingsAsync"/> or
+    /// <see cref="CreateEmptyTableWithEmbeddingsAsync"/>.
+    /// </summary>
+    public EmbeddingRegistry EmbeddingRegistry() => new(_inner.EmbeddingRegistry());
+
+    /// <summary>
     /// Renames a table.
     ///
     /// <b>Note:</b> LanceDB OSS does not support this; it is a LanceDB Cloud/Enterprise-only
@@ -93,6 +147,16 @@ public sealed class Connection : IDisposable
         for (var i = 0; i < schema.Count; i++)
         {
             result[i] = schema[i].ToInterop();
+        }
+        return result;
+    }
+
+    private static Interop.EmbeddingColumn[] ToInterop(IReadOnlyList<EmbeddingColumn> embeddings)
+    {
+        var result = new Interop.EmbeddingColumn[embeddings.Count];
+        for (var i = 0; i < embeddings.Count; i++)
+        {
+            result[i] = embeddings[i].ToInterop();
         }
         return result;
     }

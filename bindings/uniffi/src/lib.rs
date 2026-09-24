@@ -1,6 +1,8 @@
 mod builder;
 mod connection;
 mod convert;
+mod embedding;
+mod embedding_providers;
 mod error;
 mod index;
 mod table;
@@ -9,6 +11,12 @@ mod validation;
 
 pub use builder::{connect, connect_with_options};
 pub use connection::Connection;
+pub use embedding::{EmbeddingColumn, EmbeddingFunction, EmbeddingRegistry};
+pub use embedding_providers::{
+    BedrockEmbeddingConfig, BedrockEmbeddingModel, CohereEmbeddingConfig, GeminiEmbeddingConfig,
+    IbmWatsonxEmbeddingConfig, OpenAiEmbeddingConfig, OpenAiEmbeddingModel,
+    SentenceTransformersConfig,
+};
 pub use error::Error;
 pub use index::Index;
 pub use table::Table;

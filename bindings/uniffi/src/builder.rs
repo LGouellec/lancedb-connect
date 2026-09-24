@@ -11,8 +11,13 @@ use crate::types::ConnectOptions;
 /// database URI.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn connect(uri: String) -> Result<Arc<Connection>, Error> {
-    let connection = lancedb::connect(&uri).execute().await?;
-    Ok(Arc::new(Connection::new(connection)))
+    let registry: Arc<dyn lancedb::embeddings::EmbeddingRegistry> =
+        Arc::new(lancedb::embeddings::MemoryRegistry::new());
+    let connection = lancedb::connect(&uri)
+        .embedding_registry(registry.clone())
+        .execute()
+        .await?;
+    Ok(Arc::new(Connection::new(connection, registry)))
 }
 
 /// Opens a connection to a LanceDB database at `uri` using custom options: API key,
@@ -24,7 +29,11 @@ pub async fn connect_with_options(
     uri: String,
     options: ConnectOptions,
 ) -> Result<Arc<Connection>, Error> {
-    let mut builder = lancedb::connect(&uri);
+    let registry: Arc<dyn lancedb::embeddings::EmbeddingRegistry> = options
+        .embedding_registry
+        .map(|registry| registry.inner())
+        .unwrap_or_else(|| Arc::new(lancedb::embeddings::MemoryRegistry::new()));
+    let mut builder = lancedb::connect(&uri).embedding_registry(registry.clone());
     if let Some(api_key) = options.api_key.as_deref() {
         builder = builder.api_key(api_key);
     }
@@ -54,5 +63,5 @@ pub async fn connect_with_options(
         builder = builder.oauth_config(oauth_config.into());
     }
     let connection = builder.execute().await?;
-    Ok(Arc::new(Connection::new(connection)))
+    Ok(Arc::new(Connection::new(connection, registry)))
 }

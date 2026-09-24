@@ -1,0 +1,7 @@
+rootProject.name = "kafka-connect-lancedb-sink"
+
+// Composite build: substitutes the "com.lancedb:lancedb-uniffi" dependency below with the
+// ":lancedb-uniffi" project from ../bindings/java (matching group/module coordinates -- see its
+// build.gradle's mavenPublishing block) instead of resolving it from a repository. Building this
+// project therefore also builds that binding (native library included) on demand.
+includeBuild("../bindings/java")

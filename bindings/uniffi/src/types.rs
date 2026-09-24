@@ -207,6 +207,11 @@ pub struct ConnectOptions {
     /// OAuth configuration for LanceDB Cloud/Enterprise connections. Cannot be combined
     /// with `api_key`.
     pub oauth_config: Option<OAuthConfig>,
+    /// A custom [`crate::EmbeddingRegistry`] to use for this connection, e.g. one already
+    /// populated with functions registered via [`crate::EmbeddingRegistry::register`]. When
+    /// absent, the connection gets a fresh, empty registry -- reachable afterwards via
+    /// [`crate::Connection::embedding_registry`].
+    pub embedding_registry: Option<std::sync::Arc<crate::EmbeddingRegistry>>,
 }
 
 /// TLS/mTLS settings for a LanceDB Cloud/Enterprise connection's HTTP client.

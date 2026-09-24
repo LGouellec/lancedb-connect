@@ -32,18 +32,72 @@ cargo test
 
 - **Connecting**: `connect` / `connect_with_options`, exposing most of `lancedb::ConnectBuilder`: API
   key/region/host overrides and OAuth config for LanceDB Cloud/Enterprise, storage and namespace-client
-  options, manifest mode, read consistency interval, and HTTP client tuning (timeouts, retries, TLS,
-  headers) via `ClientConfig`. Not exposed: `embedding_registry` (needs Arrow-array callback interfaces —
-  a materially bigger feature), `session` (a live Rust object, not FFI-safe data), `database_options` (its
-  own key/value pairs are already reachable via `storage_options`), and `aws_creds` (deprecated upstream in
-  favor of `storage_options`).
-- **Tables**: create (with or without initial rows), open, rename, drop, drop-all, list names.
+  options, manifest mode, read consistency interval, HTTP client tuning (timeouts, retries, TLS, headers)
+  via `ClientConfig`, and a custom `EmbeddingRegistry`. Not exposed: `session` (a live Rust object, not
+  FFI-safe data), `database_options` (its own key/value pairs are already reachable via
+  `storage_options`), and `aws_creds` (deprecated upstream in favor of `storage_options`).
+- **Tables**: create (with or without initial rows, with or without embedding columns), open, rename,
+  drop, drop-all, list names.
 - **Rows**: `add` / `add_with_options` (append vs. overwrite), `delete`, `update` / `update_with_options`.
 - **Querying**: plain filtered scans and vector search, both with a `_with_options` variant for filter,
   projection, limit, probing, refine factor, and distance metric.
 - **Indexing**: `create_index` / `create_index_with_options` for BTree, Bitmap, FTS, and the IVF-Flat/PQ/SQ
   and IVF-HNSW-PQ vector index families; `drop_index`, `list_indices`.
 - **Versioning**: `version`, `checkout`, `checkout_latest`.
+- **Embeddings** (`src/embedding.rs`): an `EmbeddingRegistry` of named, foreign-implemented
+  `EmbeddingFunction`s (a UniFFI `with_foreign` trait — the foreign side supplies the actual
+  text-to-vector logic, e.g. calling an embedding model or API). Register one, then reference it by
+  name from `Connection::create_table_with_embeddings` / `create_empty_table_with_embeddings`; every
+  later `Table::add` on that table recomputes the embedding column from its source column
+  automatically (that wiring is `lancedb::Table::add`'s own, not this binding's). Reach a
+  connection's or table's registry with `Connection::embedding_registry` / `Table::embedding_registry`.
+  Only UTF-8 (text) source columns are supported — `lancedb::embeddings::EmbeddingFunction` itself is
+  generic over any Arrow type, but text-to-vector is the overwhelmingly common case and avoids needing
+  a general Arrow-array FFI bridge. The registry lives only in this process's memory (not persisted
+  with the database), and `compute_query_embeddings` is defined for API parity but not yet invoked
+  anywhere — `lancedb` 0.39.0 itself doesn't wire text queries into `Table::vector_search`.
+- **Built-in embedding providers** (`src/embedding_providers.rs`), backported from
+  `lancedb::embeddings`: `EmbeddingRegistry::register_openai`, `register_bedrock`, and
+  `register_sentence_transformers` build one of `lancedb`'s own `EmbeddingFunction`
+  implementations from FFI-safe config and register it directly -- no foreign `EmbeddingFunction`
+  or Java-side round-trip needed.
+  - `register_openai`: sync, takes an API key, model choice (`OpenAiEmbeddingModel`), and
+    optional base URL/org override. Enables the `lancedb` `openai` feature (`async-openai`;
+    `reqwest` is already pulled in by `remote`).
+  - `register_bedrock`: **async** (`aws_config`'s config loader is async) -- takes a model
+    choice (`BedrockEmbeddingModel`), region, optional endpoint override, and optional static
+    credentials (falling back to the standard AWS provider chain when absent). Builds an
+    `aws_sdk_bedrockruntime::Client` internally, since `BedrockEmbeddingFunction::new` takes a
+    live client that isn't FFI-safe. Enables the `lancedb` `bedrock` feature and adds direct
+    `aws-config`/`aws-sdk-bedrockruntime` dependencies.
+  - `register_sentence_transformers`: sync but **blocks the calling thread**, downloading a
+    model from HuggingFace Hub on first use (cached afterwards by `hf-hub`) and loading it via
+    `candle`. CPU inference only. Rejects a model whose output dtype isn't `Float32` (this
+    binding's `DataType::Vector` is always a fixed-size list of `Float32`). Enables the
+    `lancedb` `sentence-transformers` feature (`candle-core`/`candle-transformers`/`hf-hub`/
+    `tokenizers`) -- by far the heaviest of the three: it meaningfully grows the compiled
+    native library and increases cross-platform build risk for the six targets `../java`
+    packages prebuilt natives for (see its README's **Release Packaging**).
+- **Additional embedding providers** (`src/embedding_providers.rs`), calling each provider's
+  REST API directly with `reqwest`: `EmbeddingRegistry::register_cohere`, `register_gemini`, and
+  `register_ibm_watsonx`. Unlike the four above, none of these have a Rust implementation
+  anywhere in the `lancedb` crate (LanceDB's Python SDK has many more embedding integrations --
+  Cohere, Gemini, IBM watsonx, HuggingFace, Jina, VoyageAI, Instructor, Ollama, CLIP/OpenCLIP,
+  ImageBind, Colpali, ... -- but all of that lives in Python code with no Rust equivalent to
+  backport), so the functions backing these three are written from scratch here. All three are
+  **sync** and make no network call at registration time -- only at the first `Table::add` (or a
+  manual `compute_query_embeddings` call), same as `register_openai`.
+  - `register_cohere` / `register_gemini` / `register_ibm_watsonx`: take an API key, a model
+    name as a free-form string (none of the three have a small fixed model list the way
+    OpenAI/Bedrock do), and a **required** `dimension` -- there's no API to discover a model's
+    output dimension without spending a real (billed) request, so this binding never makes one
+    itself; callers must supply the right value for their chosen model. `register_ibm_watsonx`
+    also requires a `project_id`, and exchanges the given API key for a short-lived IBM Cloud
+    IAM bearer token on every embedding call (no caching in this first pass -- one call happens
+    per `Table::add` batch, not per row).
+  - No new Cargo features: `reqwest` (already a transitive dependency via `lancedb`'s own
+    `openai`/`remote` features) is declared directly in `Cargo.toml` so its version is pinned by
+    this crate too.
 
 ## What's not covered yet
 
@@ -54,10 +108,9 @@ cargo test
   representable yet.
 - Query results are collected into memory in one call rather than streamed; there's no `DbIterator`-style
   incremental cursor yet (unlike SlateDb's `scan`/`DbIterator`).
-- Embeddings, merge-insert, table cloning/branching, blob columns, and the scalar index long-tail
-  (R-tree, N-gram, bloom filter, label-list) aren't exposed. Nor is a custom `HeaderProvider` on
-  `ClientConfig` (also a callback interface) or a shared `session` — see the note on `ConnectOptions`
-  above.
+- Merge-insert, table cloning/branching, blob columns, and the scalar index long-tail (R-tree, N-gram,
+  bloom filter, label-list) aren't exposed. Nor is a custom `HeaderProvider` on `ClientConfig` (also a
+  callback interface) or a shared `session` — see the note on `ConnectOptions` above.
 
 ## Generating bindings
 

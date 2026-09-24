@@ -3,6 +3,7 @@ use std::sync::Arc;
 use arrow_array::RecordBatch;
 
 use crate::convert::schema_to_arrow;
+use crate::embedding::{EmbeddingColumn, EmbeddingRegistry};
 use crate::error::Error;
 use crate::table::Table;
 use crate::types::{OpenTableOptions, SchemaField};
@@ -14,11 +15,15 @@ use crate::validation::validate_table_name;
 #[derive(uniffi::Object)]
 pub struct Connection {
     inner: lancedb::Connection,
+    registry: Arc<dyn lancedb::embeddings::EmbeddingRegistry>,
 }
 
 impl Connection {
-    pub(crate) fn new(inner: lancedb::Connection) -> Self {
-        Self { inner }
+    pub(crate) fn new(
+        inner: lancedb::Connection,
+        registry: Arc<dyn lancedb::embeddings::EmbeddingRegistry>,
+    ) -> Self {
+        Self { inner, registry }
     }
 }
 
@@ -27,6 +32,14 @@ impl Connection {
     /// Returns the URI this connection was opened with.
     pub fn uri(&self) -> String {
         self.inner.uri().to_string()
+    }
+
+    /// Returns this connection's embedding registry, shared with every table it opens or
+    /// creates. Register an [`crate::EmbeddingFunction`] with it before creating a table with
+    /// [`Connection::create_table_with_embeddings`] or
+    /// [`Connection::create_empty_table_with_embeddings`].
+    pub fn embedding_registry(&self) -> Arc<EmbeddingRegistry> {
+        Arc::new(EmbeddingRegistry::from_inner(self.registry.clone()))
     }
 }
 
@@ -94,6 +107,55 @@ impl Connection {
             .create_empty_table(&name, arrow_schema)
             .execute()
             .await?;
+        Ok(Arc::new(Table::new(table)))
+    }
+
+    /// Creates a new table with `schema`, populated with `rows_json`, computing one or more
+    /// embedding columns from source columns as the data is written.
+    ///
+    /// Each entry of `embeddings` names a source column in `schema` and an embedding function
+    /// previously registered with [`Connection::embedding_registry`] (by name); the computed
+    /// vector is stored in the named destination column, which must **not** itself appear in
+    /// `schema` -- it is derived. Subsequent [`Table::add`][crate::Table::add] calls on the
+    /// returned table recompute this column automatically from the same source column.
+    pub async fn create_table_with_embeddings(
+        &self,
+        name: String,
+        schema: Vec<SchemaField>,
+        rows_json: Vec<String>,
+        embeddings: Vec<EmbeddingColumn>,
+    ) -> Result<Arc<Table>, Error> {
+        validate_table_name(&name)?;
+        let arrow_schema = schema_to_arrow(&schema)?;
+        let batch = if rows_json.is_empty() {
+            RecordBatch::new_empty(arrow_schema)
+        } else {
+            crate::convert::rows_to_record_batch(arrow_schema, &rows_json)?
+        };
+        let mut builder = self.inner.create_table(&name, batch);
+        for embedding in embeddings {
+            builder = builder.add_embedding(embedding.into())?;
+        }
+        let table = builder.execute().await?;
+        Ok(Arc::new(Table::new(table)))
+    }
+
+    /// Creates a new, empty table with `schema`, with one or more embedding columns
+    /// computed from source columns as data is later added. See
+    /// [`Connection::create_table_with_embeddings`] for how `embeddings` is interpreted.
+    pub async fn create_empty_table_with_embeddings(
+        &self,
+        name: String,
+        schema: Vec<SchemaField>,
+        embeddings: Vec<EmbeddingColumn>,
+    ) -> Result<Arc<Table>, Error> {
+        validate_table_name(&name)?;
+        let arrow_schema = schema_to_arrow(&schema)?;
+        let mut builder = self.inner.create_empty_table(&name, arrow_schema);
+        for embedding in embeddings {
+            builder = builder.add_embedding(embedding.into())?;
+        }
+        let table = builder.execute().await?;
         Ok(Arc::new(Table::new(table)))
     }
 

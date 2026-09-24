@@ -1,0 +1,103 @@
+plugins {
+    id "java-library"
+}
+
+group = "com.lancedb"
+// The checked-in default is "0.1.0-SNAPSHOT" (see gradle.properties); override with
+// -Pversion=<version> for release builds.
+
+def minimumJava = 22 // matches ../bindings/java/build.gradle: lancedb-uniffi needs JDK 22+ (Panama FFM API).
+def currentJava = JavaVersion.current()
+def toolchainVersion = currentJava.isCompatibleWith(JavaVersion.toVersion(minimumJava))
+    ? Integer.parseInt(currentJava.majorVersion)
+    : minimumJava
+
+def repoRoot = layout.projectDirectory.dir("..").asFile.absoluteFile
+def kafkaVersion = "3.7.1"
+def jacksonVersion = "2.17.2"
+def slf4jVersion = "1.7.36"
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(toolchainVersion)
+    }
+    sourceCompatibility = JavaVersion.toVersion(minimumJava)
+    targetCompatibility = JavaVersion.toVersion(minimumJava)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = minimumJava
+}
+
+dependencies {
+    // Resolved against ../bindings/java's ":lancedb-uniffi" project via the composite build
+    // declared in settings.gradle, not against Maven Central (this binding isn't published).
+    implementation "com.lancedb:lancedb-uniffi:${version}"
+    // Not required by the generated code itself (it loads the native library via
+    // java.lang.foreign, not JNA), but kept on the classpath to match the dependency
+    // lancedb-uniffi builds and tests against.
+    runtimeOnly "net.java.dev.jna:jna:5.18.1"
+
+    // Bundled into the plugin directory (see :bundlePlugin below): Kafka Connect's plugin
+    // classloader isolates each plugin, so it is safe -- and expected -- for a connector to
+    // ship its own copy of a library like Jackson alongside its own jar.
+    implementation "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
+
+    // Provided by the Kafka Connect worker at runtime; never bundled into the plugin directory.
+    compileOnly "org.apache.kafka:connect-api:${kafkaVersion}"
+    compileOnly "org.slf4j:slf4j-api:${slf4jVersion}"
+
+    testImplementation "org.apache.kafka:connect-api:${kafkaVersion}"
+    testImplementation "org.slf4j:slf4j-api:${slf4jVersion}"
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.2"
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    // LanceDbSinkTaskIntegrationTest drives the real lancedb-uniffi classes, which load the
+    // native library the same way ../bindings/java's own tests do. The composite build above
+    // already builds that native library (via :lancedb-uniffi's own task graph) before this
+    // project's test classpath is resolved, so it is present here by the time tests run.
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djna.nosys=true")
+    systemProperty("java.library.path", new File(repoRoot, "target/debug").absolutePath)
+    // Opt-in flag for LanceDbSinkTaskIntegrationTest's sentence-transformers case, which
+    // downloads a real model from HuggingFace: -DlancedbTestSentenceTransformers=true.
+    // Forwarded explicitly because Gradle does not pass -D system properties from its own JVM
+    // through to the forked test JVM.
+    def sentenceTransformersProperty = System.getProperty("lancedbTestSentenceTransformers")
+    if (sentenceTransformersProperty != null) {
+        systemProperty "lancedbTestSentenceTransformers", sentenceTransformersProperty
+    }
+}
+
+tasks.named("processResources") {
+    filesMatching("lancedb-kafka-connect-version.properties") {
+        expand(version: project.version.toString())
+    }
+}
+
+def pluginBundleDir = layout.buildDirectory.dir("plugin/kafka-connect-lancedb-sink")
+
+// Kafka Connect's plugin.path expects a directory per plugin containing that plugin's jar
+// plus every runtime dependency jar it needs beyond what the Connect worker itself provides
+// (kafka-clients, connect-api, and their own transitive slf4j/jackson are already on the
+// worker's classpath). This assembles that directory so the connector can be dropped straight
+// into a Connect worker's plugin.path.
+def bundlePlugin = tasks.register("bundlePlugin", Sync) {
+    group = "distribution"
+    description = "Assembles a Kafka Connect plugin.path-ready directory for this connector."
+    dependsOn tasks.named("jar")
+    from(tasks.named("jar"))
+    from(configurations.runtimeClasspath)
+    into(pluginBundleDir)
+}
+
+tasks.named("assemble") {
+    dependsOn bundlePlugin
+}

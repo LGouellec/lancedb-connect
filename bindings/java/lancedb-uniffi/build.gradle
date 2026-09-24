@@ -287,6 +287,14 @@ tasks.withType(Test).configureEach {
     // The current Java bindings generator emits System.loadLibrary(...), so tests
     // must expose the host native build output via java.library.path.
     systemProperty "java.library.path", testJavaLibraryPath
+    // Opt-in flag for LancedbEmbeddingProvidersTest's sentence-transformers case, which
+    // downloads a real model from HuggingFace: -DlancedbTestSentenceTransformers=true.
+    // Forwarded explicitly because Gradle does not pass -D system properties from its own JVM
+    // through to the forked test JVM.
+    def sentenceTransformersProperty = System.getProperty("lancedbTestSentenceTransformers")
+    if (sentenceTransformersProperty != null) {
+        systemProperty "lancedbTestSentenceTransformers", sentenceTransformersProperty
+    }
 }
 
 tasks.register("verifyJarNativeLayout") {

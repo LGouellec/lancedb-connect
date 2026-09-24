@@ -1,6 +1,11 @@
+use std::sync::Arc;
+
+use arrow_schema::{Schema as ArrowSchema, SchemaRef};
 use lancedb::query::{ExecutableQuery, QueryBase, Select};
+use lancedb::table::{ColumnKind, TableDefinition};
 
 use crate::convert::{arrow_to_schema, collect_json_rows, rows_to_record_batch};
+use crate::embedding::EmbeddingRegistry;
 use crate::error::{Error, LanceDbBindingError};
 use crate::index::Index;
 use crate::types::{
@@ -8,6 +13,32 @@ use crate::types::{
     QueryOptions, SchemaField, UpdateOptions, UpdateResult, VectorQueryOptions,
 };
 use crate::validation::{validate_columns, validate_rows, validate_vector};
+
+/// Returns `schema` (as returned by `lancedb::Table::schema`, which includes any embedding
+/// columns) with those embedding columns dropped.
+///
+/// `Table::add`'s JSON rows describe only the physical, user-supplied columns -- LanceDB
+/// computes embedding columns itself from their source column once the batch reaches
+/// `lancedb::Table::add` (see `crate::embedding`), so a row never carries a value for them.
+fn physical_schema(schema: SchemaRef) -> lancedb::Result<SchemaRef> {
+    let table_def = TableDefinition::try_from_rich_schema(schema)?;
+    if table_def
+        .column_definitions
+        .iter()
+        .all(|def| matches!(def.kind, ColumnKind::Physical))
+    {
+        return Ok(table_def.schema);
+    }
+    let physical_fields = table_def
+        .schema
+        .fields()
+        .iter()
+        .zip(table_def.column_definitions.iter())
+        .filter(|(_, def)| matches!(def.kind, ColumnKind::Physical))
+        .map(|(field, _)| field.clone())
+        .collect::<Vec<_>>();
+    Ok(Arc::new(ArrowSchema::new(physical_fields)))
+}
 
 /// A handle to a LanceDB table.
 ///
@@ -30,6 +61,18 @@ impl Table {
     /// Returns the table's name.
     pub fn name(&self) -> String {
         self.inner.name().to_string()
+    }
+
+    /// Returns this table's embedding registry, shared with the connection that opened or
+    /// created it. Register an [`crate::EmbeddingFunction`] with it (under the name an
+    /// existing embedding column on this table was defined with) before calling
+    /// [`Table::add`] on a table that was created with
+    /// [`crate::Connection::create_table_with_embeddings`] elsewhere -- e.g. from a different
+    /// connection or process, whose registry starts out empty.
+    pub fn embedding_registry(&self) -> Arc<EmbeddingRegistry> {
+        Arc::new(EmbeddingRegistry::from_inner(
+            self.inner.embedding_registry().clone(),
+        ))
     }
 }
 
@@ -57,7 +100,7 @@ impl Table {
     /// keys match the table's column names.
     pub async fn add(&self, rows_json: Vec<String>) -> Result<AddResult, Error> {
         validate_rows(&rows_json)?;
-        let schema = self.inner.schema().await?;
+        let schema = physical_schema(self.inner.schema().await?)?;
         let batch = rows_to_record_batch(schema, &rows_json)?;
         let result = self.inner.add(batch).execute().await?;
         Ok(result.into())
@@ -71,7 +114,7 @@ impl Table {
         options: AddOptions,
     ) -> Result<AddResult, Error> {
         validate_rows(&rows_json)?;
-        let schema = self.inner.schema().await?;
+        let schema = physical_schema(self.inner.schema().await?)?;
         let batch = rows_to_record_batch(schema, &rows_json)?;
         let result = self
             .inner

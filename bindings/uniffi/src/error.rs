@@ -87,7 +87,8 @@ impl From<lancedb::Error> for Error {
             | lancedb::Error::InvalidInput { .. }
             | lancedb::Error::InvalidExpression { .. }
             | lancedb::Error::ColumnNotFound { .. }
-            | lancedb::Error::ColumnAlreadyExists { .. } => Self::Invalid { message },
+            | lancedb::Error::ColumnAlreadyExists { .. }
+            | lancedb::Error::EmbeddingFunctionNotFound { .. } => Self::Invalid { message },
             lancedb::Error::Schema { .. } | lancedb::Error::Arrow { .. } => {
                 Self::Schema { message }
             }

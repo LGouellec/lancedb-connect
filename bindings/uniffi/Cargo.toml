@@ -17,8 +17,18 @@ bench = false
 arrow-array = "58.0.0"
 arrow-json = "58.0.0"
 arrow-schema = "58.0.0"
+# Only needed to build an aws_sdk_bedrockruntime::Client for
+# lancedb::embeddings::bedrock::BedrockEmbeddingFunction, which takes a live client rather than
+# FFI-safe config (see embedding_providers.rs).
+aws-config = "1"
+aws-sdk-bedrockruntime = "1"
 futures = "0.3"
-lancedb = { version = "0.39.0", features = ["remote"] }
+lancedb = { version = "0.39.0", features = ["bedrock", "openai", "remote", "sentence-transformers"] }
+# Cohere/Gemini/IBM watsonx have no Rust implementation in the `lancedb` crate (unlike
+# openai/bedrock/sentence-transformers above) -- these are called directly from
+# embedding_providers.rs. Already a transitive dependency via `lancedb`'s own `openai`/`remote`
+# features; declared directly here so its version is pinned by us too.
+reqwest = { version = "0.12", features = ["json"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1.23", features = ["macros", "rt-multi-thread", "sync"] }

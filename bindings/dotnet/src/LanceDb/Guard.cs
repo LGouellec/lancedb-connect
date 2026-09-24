@@ -9,6 +9,30 @@ namespace LanceDb;
 /// </summary>
 internal static class Guard
 {
+    public static void Run(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Interop.Exception error)
+        {
+            throw LanceDbException.Wrap(error);
+        }
+    }
+
+    public static T Run<T>(Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Interop.Exception error)
+        {
+            throw LanceDbException.Wrap(error);
+        }
+    }
+
     public static async Task RunAsync(Func<Task> action)
     {
         try

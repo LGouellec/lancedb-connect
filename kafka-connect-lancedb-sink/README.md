@@ -1,0 +1,199 @@
+# kafka-connect-lancedb-sink
+
+A [Kafka Connect](https://kafka.apache.org/documentation/#connect) sink connector that writes
+records into [LanceDB](https://lancedb.com) tables, built on top of this repository's
+`lancedb-uniffi` Java binding (`com.lancedb:lancedb-uniffi`, see `../bindings/java/README.md`).
+This is a standalone Gradle project: `settings.gradle` here declares a
+[composite build](https://docs.gradle.org/current/userguide/composite_builds.html) on
+`../bindings/java` so that `com.lancedb:lancedb-uniffi` resolves to its `:lancedb-uniffi` project
+(native library included) instead of a Maven repository, since that binding isn't published.
+
+**Status: a first-pass bootstrap.** It covers the common case -- append records with an
+embedding vector field (either precomputed, or computed by LanceDB itself via one of its
+built-in embedding providers; see **LanceDB-computed embeddings** below) into a table per topic,
+auto-creating that table's schema on first write -- end-to-end, verified against a real local
+LanceDB database (see `src/test/java/com/lancedb/connect/LanceDbSinkTaskIntegrationTest.java`,
+including a real HuggingFace model download for the `sentence-transformers` provider). It
+inherits the underlying binding's scope and limits (see `../bindings/java/README.md` and
+`../bindings/uniffi/README.md`): scalar columns plus one fixed-size float32 vector column, no
+updates/deletes/merge-insert from this connector. Treat this as a starting point to build on, not
+a finished production connector.
+
+## How it works
+
+- Each Kafka record's value becomes one LanceDB row. The destination table defaults to the
+  record's topic name (see `lancedb.table.name.format`).
+- Two mutually exclusive ways to get a vector column, selected by `lancedb.embedding.provider`:
+  - **`none` (default):** a configured field (`lancedb.vector.field`, default `vector`) is
+    expected to already hold the embedding as a list/array of numbers -- computed upstream, by a
+    producer or an earlier pipeline stage.
+  - **`openai` / `bedrock` / `sentence-transformers`:** LanceDB itself computes the vector column
+    from a text field (`lancedb.embedding.source.field`, default `text`) using one of its own
+    built-in embedding functions, registered once at task startup. See **LanceDB-computed
+    embeddings** below.
+- If the destination table doesn't exist yet, it is created automatically (unless
+  `lancedb.table.auto.create=false`) with a schema inferred from the first record seen for that
+  table -- see `RecordConverter.inferSchema`/`inferScalarSchema`. Supported inferred column types
+  are boolean, int32/64, float32/64, string, and (in `none` mode) the vector column; anything else
+  (nested structs, non-vector arrays, maps, bytes) fails with a clear error asking you to
+  pre-create the table or flatten the field with a transform.
+- Record values must be either a `Struct` (a structured Connect schema, e.g. from the Avro or
+  Protobuf converters) or a `Map` (schemaless JSON, `JsonConverter` with `schemas.enable=false`).
+- `put()` blocks on each LanceDB write and only returns once every batch has been committed, so
+  Connect only advances offsets past durably-written records -- i.e. at-least-once delivery. A
+  task restart after a partial failure may re-append already-written rows.
+- Tombstones (null record values) are logged and skipped, not deleted from LanceDB.
+
+## Configuration
+
+| Property | Default | Description |
+|---|---|---|
+| `lancedb.uri` | *required* | LanceDB database URI: a local path, an object-store URI (`s3://`, `gs://`, `az://`), or a LanceDB Cloud/Enterprise URI (`db://...`). |
+| `lancedb.api.key` | *(none)* | API key for LanceDB Cloud/Enterprise. |
+| `lancedb.region` | *(none)* | Region for LanceDB Cloud/Enterprise. |
+| `lancedb.table.name.format` | `${topic}` | Destination table name; `${topic}` is replaced with the record's topic. |
+| `lancedb.table.auto.create` | `true` | Auto-create a missing destination table, inferring its schema from the first record. |
+| `lancedb.vector.field` | `vector` | Name of the record field holding the embedding vector. |
+| `lancedb.vector.dimension` | *(inferred)* | Fixed vector dimension; only needed if a table is auto-created and the first record's vector could be null/empty. |
+| `lancedb.batch.size` | `1000` | Max rows per `Table.add()` call; each `put()` batch is chunked into groups of at most this size, per destination table. |
+| `lancedb.connect.timeout.ms` | `30000` | Timeout for opening the LanceDB connection; also bounds the async Bedrock provider registration (see below). |
+| `lancedb.request.timeout.ms` | `60000` | Timeout for a single LanceDB operation (open/create table, insert). |
+| `lancedb.embedding.provider` | `none` | `none`, `openai`, `bedrock`, `sentence-transformers`, `cohere`, `gemini`, or `ibm-watsonx`. See **LanceDB-computed embeddings**. |
+| `lancedb.embedding.name` | `default` | Name the embedding function is registered under. |
+| `lancedb.embedding.source.field` | `text` | Text field to embed. Only used when `lancedb.embedding.provider` isn't `none`. |
+| `lancedb.embedding.dest.field` | *(`{source}_embedding`)* | Name of the computed embedding column. |
+| `lancedb.embedding.openai.api.key` | *(none)* | Required when the provider is `openai`. |
+| `lancedb.embedding.openai.model` | `text-embedding-ada-002` | `text-embedding-ada-002`, `text-embedding-3-small`, or `text-embedding-3-large`. |
+| `lancedb.embedding.openai.api.base` | *(none)* | Overrides the OpenAI base URL, e.g. for Azure OpenAI or a proxy. |
+| `lancedb.embedding.openai.org.id` | *(none)* | OpenAI organization ID. |
+| `lancedb.embedding.bedrock.model` | `titan-embed-text-v1` | `titan-embed-text-v1` or `cohere-embed-english-v3`. |
+| `lancedb.embedding.bedrock.region` | *(AWS default chain)* | AWS region, e.g. `us-east-1`. |
+| `lancedb.embedding.bedrock.endpoint.url` | *(none)* | Overrides the Bedrock runtime endpoint. |
+| `lancedb.embedding.bedrock.access.key.id` | *(AWS default chain)* | Explicit static AWS access key ID. |
+| `lancedb.embedding.bedrock.secret.access.key` | *(AWS default chain)* | Explicit static AWS secret access key; required together with the access key ID. |
+| `lancedb.embedding.bedrock.session.token` | *(none)* | AWS session token, for temporary credentials; requires the access key ID/secret to also be set. |
+| `lancedb.embedding.sentence-transformers.model` | `all-MiniLM-L6-v2` | HuggingFace `sentence-transformers/{model}` model name. |
+| `lancedb.embedding.sentence-transformers.normalize` | `true` | L2-normalize output vectors. |
+| `lancedb.embedding.sentence-transformers.dimension` | *(inferred)* | Skips a model inference call to detect the dimension, if already known. |
+| `lancedb.embedding.sentence-transformers.revision` | *(none)* | HuggingFace repo revision (branch, tag, or commit). |
+| `lancedb.embedding.sentence-transformers.config.path` | `config.json` | Path to the config file inside the HuggingFace repo. |
+| `lancedb.embedding.sentence-transformers.tokenizer.path` | `tokenizer.json` | Path to the tokenizer file inside the HuggingFace repo. |
+| `lancedb.embedding.sentence-transformers.model.path` | `model.safetensors` | Path to the model weights file inside the HuggingFace repo. |
+| `lancedb.embedding.cohere.api.key` | *(none)* | Required when the provider is `cohere`. |
+| `lancedb.embedding.cohere.model` | *(none)* | Required when the provider is `cohere`, e.g. `embed-english-v3.0`. |
+| `lancedb.embedding.cohere.dimension` | *(none)* | Required when the provider is `cohere` -- Cohere has no fixed model list to infer it from. |
+| `lancedb.embedding.cohere.input.type` | `search_document` | `search_document`, `search_query`, `classification`, or `clustering`. |
+| `lancedb.embedding.cohere.api.base` | *(none)* | Overrides the default `https://api.cohere.com` base URL. |
+| `lancedb.embedding.gemini.api.key` | *(none)* | Required when the provider is `gemini`. |
+| `lancedb.embedding.gemini.model` | *(none)* | Required when the provider is `gemini`, e.g. `text-embedding-004`. |
+| `lancedb.embedding.gemini.dimension` | *(none)* | Required when the provider is `gemini`. |
+| `lancedb.embedding.gemini.task.type` | `RETRIEVAL_DOCUMENT` | See the Gemini API docs for the full list of task types. |
+| `lancedb.embedding.gemini.api.base` | *(none)* | Overrides the default `https://generativelanguage.googleapis.com` base URL. |
+| `lancedb.embedding.ibm-watsonx.api.key` | *(none)* | Required when the provider is `ibm-watsonx`. |
+| `lancedb.embedding.ibm-watsonx.model.id` | *(none)* | Required when the provider is `ibm-watsonx`, e.g. `ibm/slate-125m-english-rtrvr-v2`. |
+| `lancedb.embedding.ibm-watsonx.dimension` | *(none)* | Required when the provider is `ibm-watsonx`. |
+| `lancedb.embedding.ibm-watsonx.project.id` | *(none)* | Required when the provider is `ibm-watsonx`. |
+| `lancedb.embedding.ibm-watsonx.url` | *(none)* | Overrides the default `https://us-south.ml.cloud.ibm.com` watsonx.ai service URL. |
+| `lancedb.embedding.ibm-watsonx.iam.url` | *(none)* | Overrides the default `https://iam.cloud.ibm.com/identity/token` IAM token endpoint. |
+
+See `LanceDbSinkConnectorConfig` for the authoritative definitions.
+
+## LanceDB-computed embeddings
+
+Instead of shipping a precomputed vector on every record, set `lancedb.embedding.provider` to
+one of `lancedb-uniffi`'s `EmbeddingRegistry` provider functions (see
+`../bindings/uniffi/README.md`) and point `lancedb.embedding.source.field` at a plain text
+column. The task registers the function once in `start()`, auto-create builds the table with an
+embedding column via `Connection.createEmptyTableWithEmbeddings`, and every `Table.add()` after
+that recomputes the column from the source text automatically -- inside `lancedb-uniffi`, not
+this connector. See `config/lancedb-sink-openai-embedding.properties` for a runnable
+standalone-worker config.
+
+`openai`, `bedrock`, and `sentence-transformers` are backed by real Rust implementations in the
+`lancedb` crate. `cohere`, `gemini`, and `ibm-watsonx` have no Rust implementation anywhere in
+`lancedb` (only in its Python SDK) -- `lancedb-uniffi` calls each of those provider's REST APIs
+directly, and each requires an explicit `lancedb.embedding.<provider>.dimension`, since none of
+the three has a small fixed model list the way OpenAI/Bedrock do, and none offers a way to
+discover a model's output size without spending a real (billed) request.
+
+```properties
+value.converter.schemas.enable=false
+lancedb.uri=/tmp/lancedb-connect-data
+lancedb.embedding.provider=openai
+lancedb.embedding.source.field=title
+lancedb.embedding.openai.api.key=${file:/opt/kafka/secrets.properties:openai.api.key}
+lancedb.embedding.openai.model=text-embedding-3-small
+```
+
+Notes:
+
+- **Custom embedding functions aren't exposed here.** `EmbeddingRegistry.register(name,
+  EmbeddingFunction)` (a Java callback interface) exists in the binding for exactly that, but this
+  connector only wires up the six built-in providers -- if you need a custom one (or one of the
+  many other providers LanceDB's Python SDK supports but has no Rust equivalent for --
+  HuggingFace, Jina, VoyageAI, Instructor, Ollama, CLIP/OpenCLIP, ImageBind, Colpali, ...),
+  implement `SinkTask` around the binding directly, or ask for it to be added here.
+- **`sentence-transformers` blocks `start()`** the first time (downloading a model from
+  HuggingFace; cached afterwards) and runs CPU-only inference on every write -- expect materially
+  higher per-record latency than `openai`/`bedrock`, and budget task startup time accordingly.
+- **Registration isn't persisted.** Every task restart re-registers the function in `start()`, so
+  this works transparently across restarts; a *different* process opening the same table (e.g. a
+  read path) needs to register the same provider under the same name before it can call
+  `Table.add()` on that table itself.
+- **`lancedb.vector.field`/`lancedb.vector.dimension` are ignored** whenever
+  `lancedb.embedding.provider` isn't `none`.
+
+## Try it locally
+
+Build the connector and assemble a `plugin.path`-ready directory (connector jar plus every
+runtime dependency it needs -- see the `bundlePlugin` task in `build.gradle`). Run from this
+directory:
+
+```sh
+./gradlew assemble
+```
+
+This writes `build/plugin/kafka-connect-lancedb-sink/`. Point a Connect worker's `plugin.path`
+at its parent directory (`kafka-connect-lancedb-sink/build/plugin`), then start standalone
+Connect against a running Kafka broker with the sample config in `config/lancedb-sink.properties`:
+
+```sh
+connect-standalone.sh /path/to/worker.properties \
+    kafka-connect-lancedb-sink/config/lancedb-sink.properties
+```
+
+Or, against a distributed worker, `POST` a connector config built from the same properties to
+`http://<worker>:8083/connectors`.
+
+## Build and test
+
+Run from this directory:
+
+```sh
+./gradlew check
+```
+
+`LanceDbSinkConnectorConfigTest` and `RecordConverterTest` are pure unit tests.
+`LanceDbSinkTaskIntegrationTest` drives the real `lancedb-uniffi` native library against a
+temporary local LanceDB database -- like `:lancedb-uniffi`'s own tests, this requires the crate
+to build for the host platform (`cargo build -p lancedb-uniffi`; see `../bindings/uniffi/README.md`
+for prerequisites), which the composite build on `../bindings/java` triggers automatically. Its
+`sentence-transformers` embedding provider case is opt-in (downloads a real model from
+HuggingFace): `./gradlew test -DlancedbTestSentenceTransformers=true`.
+
+## Known limitations / next steps
+
+- **One vector field per table.** Multi-vector tables aren't handled.
+- **No upserts/deletes.** Records only ever get appended; a topic that emits updates or
+  tombstones for the same logical entity will accumulate duplicate rows rather than upsert them.
+  `lancedb::Table::merge_insert` isn't exposed by the underlying binding yet (see
+  `../bindings/uniffi/README.md`).
+- **All auto-created columns are nullable.** Schema inference doesn't carry over any
+  not-null constraint from the source schema.
+- **No dead-letter queue.** A record that fails to convert (unsupported type, mismatched schema
+  against an already-created table, ...) fails the task; Connect's own
+  `errors.tolerance`/DLQ SMT machinery is the way to handle that today, not something this
+  connector implements itself.
+- **No Single Message Transform bundled** for flattening nested records into the scalar-plus-vector
+  shape auto-create needs -- pair this connector with `org.apache.kafka.connect.transforms.Flatten`
+  or a custom SMT for deeply nested payloads.

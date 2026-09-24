@@ -107,7 +107,14 @@ public sealed record ConnectOptions(
     ClientConfig? ClientConfig = null,
     /// <summary>OAuth configuration for LanceDB Cloud/Enterprise connections. Cannot be combined
     /// with <see cref="ApiKey"/>.</summary>
-    OAuthConfig? OAuthConfig = null
+    OAuthConfig? OAuthConfig = null,
+    /// <summary>
+    /// A custom <see cref="EmbeddingRegistry"/> to use for this connection, e.g. one already
+    /// populated with functions registered via <see cref="EmbeddingRegistry.Register"/>. When
+    /// absent, the connection gets a fresh, empty registry -- reachable afterwards via
+    /// <see cref="Connection.EmbeddingRegistry"/>.
+    /// </summary>
+    EmbeddingRegistry? EmbeddingRegistry = null
 )
 {
     internal Interop.ConnectOptions ToInterop() =>
@@ -121,7 +128,8 @@ public sealed record ConnectOptions(
             ManifestEnabled,
             ReadConsistencyIntervalMillis,
             this.ClientConfig?.ToInterop(),
-            this.OAuthConfig?.ToInterop()
+            this.OAuthConfig?.ToInterop(),
+            this.EmbeddingRegistry?.ToInterop()
         );
 }
 
