@@ -435,3 +435,67 @@ pub struct VectorQueryOptions {
     /// with, or L2 for an unindexed search.
     pub distance_type: Option<DistanceType>,
 }
+
+/// Options for [`crate::Table::full_text_search_with_options`].
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct FullTextSearchOptions {
+    /// Columns to search. When absent, every column with an FTS index is searched.
+    pub columns: Option<Vec<String>>,
+    /// SQL filter restricting which rows are considered.
+    pub filter: Option<String>,
+    /// Columns to project. When absent, every column is returned.
+    pub select_columns: Option<Vec<String>>,
+    /// Maximum number of rows to return. Defaults to LanceDB's own default (10) when absent.
+    pub limit: Option<u32>,
+}
+
+/// How [`crate::Table::hybrid_search`] normalizes each sub-query's scores before reranking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum NormalizeMethod {
+    /// Min-max normalize the raw distances/scores into `[0, 1]`.
+    #[default]
+    Score,
+    /// Replace the distances/scores with their ranks, then normalize those into `[0, 1]`.
+    Rank,
+}
+
+impl From<NormalizeMethod> for lancedb::rerankers::NormalizeMethod {
+    fn from(method: NormalizeMethod) -> Self {
+        match method {
+            NormalizeMethod::Score => Self::Score,
+            NormalizeMethod::Rank => Self::Rank,
+        }
+    }
+}
+
+/// Options for [`crate::Table::hybrid_search`].
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct HybridQueryOptions {
+    /// Reranker combining the vector and full-text results. Defaults to
+    /// [`crate::Reranker::rrf`] with `k = 60` when absent.
+    pub reranker: Option<std::sync::Arc<crate::Reranker>>,
+    /// How each sub-query's scores are normalized before reranking. Defaults to
+    /// [`NormalizeMethod::Score`].
+    pub normalize: Option<NormalizeMethod>,
+    /// Columns the full-text sub-query searches. When absent, every column with an FTS index is
+    /// searched.
+    pub fts_columns: Option<Vec<String>>,
+    /// SQL filter applied to both sub-queries.
+    pub filter: Option<String>,
+    /// Columns to project. When absent, every column is returned. A
+    /// [`crate::Reranker::cohere`] reranker's text column must be included.
+    pub select_columns: Option<Vec<String>>,
+    /// Maximum number of rows each sub-query fetches and the reranked result keeps. Defaults to
+    /// LanceDB's own default (10) when absent.
+    pub limit: Option<u32>,
+    /// The vector column to search. Required when a table has more than one vector column;
+    /// otherwise LanceDB infers it.
+    pub column: Option<String>,
+    /// Number of IVF partitions to probe. Higher values trade latency for recall.
+    pub nprobes: Option<u32>,
+    /// Over-fetch this many times `limit` vector candidates before final ranking.
+    pub refine_factor: Option<u32>,
+    /// Distance metric for the vector sub-query. Defaults to the metric the index was built
+    /// with, or L2 for an unindexed search.
+    pub distance_type: Option<DistanceType>,
+}

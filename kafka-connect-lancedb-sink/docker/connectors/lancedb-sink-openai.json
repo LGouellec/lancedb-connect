@@ -1,0 +1,13 @@
+{
+  "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
+  "tasks.max": "1",
+  "topics": "articles-openai",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "lancedb.uri": "/data/lancedb",
+  "lancedb.embedding.provider": "openai",
+  "lancedb.embedding.source.field": "title",
+  "lancedb.embedding.openai.api.key": "${env:OPENAI_API_KEY}",
+  "lancedb.embedding.openai.model": "text-embedding-3-small"
+}

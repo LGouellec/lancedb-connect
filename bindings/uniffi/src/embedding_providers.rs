@@ -631,7 +631,7 @@ fn json_array_to_f32(value: &JsonValue) -> lancedb::Result<Vec<f32>> {
 /// POSTs `body` as JSON to `url`, optionally with a bearer token, and returns the parsed JSON
 /// response. Returns a typed [`lancedb::Error::Runtime`] for a request/parse failure or a
 /// non-2xx response, rather than panicking on a malformed provider response.
-async fn post_json(url: &str, bearer_token: Option<&str>, body: &JsonValue) -> lancedb::Result<JsonValue> {
+pub(crate) async fn post_json(url: &str, bearer_token: Option<&str>, body: &JsonValue) -> lancedb::Result<JsonValue> {
     let client = reqwest::Client::new();
     let mut request = client.post(url).json(body);
     if let Some(token) = bearer_token {

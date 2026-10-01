@@ -1,0 +1,12 @@
+{
+  "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
+  "tasks.max": "1",
+  "topics": "articles",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "lancedb.uri": "/data/lancedb",
+  "lancedb.embedding.provider": "sentence-transformers",
+  "lancedb.embedding.source.field": "title",
+  "lancedb.embedding.sentence-transformers.model": "all-MiniLM-L6-v2"
+}

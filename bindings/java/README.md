@@ -256,6 +256,48 @@ try (Connection connection = await(Lancedb.connect("/tmp/my-lancedb"))) {
 }
 ```
 
+## Full-Text, Hybrid Search And Reranking Example
+
+Create an FTS index on a text column, then use `fullTextSearch` for BM25 search alone, or `hybridSearch`
+to combine it with a vector search. A `Reranker` merges the two result sets (Reciprocal Rank Fusion when
+none is given); every hybrid row carries a `_relevance_score`.
+
+```java
+await(table.createIndex(List.of("text"), new Index.Fts()));
+
+List<String> bm25 = await(table.fullTextSearch("quick fox"));
+
+// HybridQueryOptions(reranker, normalize, ftsColumns, filter, selectColumns, limit,
+//                    column, nprobes, refineFactor, distanceType)
+try (Reranker reranker = Reranker.linearCombination(0.7f)) { // or Reranker.rrf(60f)
+    List<String> rows = await(table.hybridSearch(
+        "quick fox",
+        new float[] {0.1f, 0.2f, 0.3f, 0.4f},
+        new HybridQueryOptions(reranker, null, null, null, null, 5, null, null, null, null)));
+}
+```
+
+`Reranker.cohere(new CohereRerankerConfig(apiKey, "text", null, null))` calls Cohere's Rerank API. For
+anything else, such as a cross-encoder, implement `CustomReranker`. It receives the query and the merged
+candidates (each a JSON row plus its normalized vector distance and full-text score) and returns one
+score per candidate; higher scores rank first:
+
+```java
+CustomReranker mine = (query, candidates) -> {
+    float[] scores = new float[candidates.size()];
+    for (int i = 0; i < scores.length; i++) {
+        RerankCandidate c = candidates.get(i);
+        // Replace with a real model call.
+        scores[i] = (c.vectorDistance() == null ? 0f : 1f - c.vectorDistance())
+            + (c.ftsScore() == null ? 0f : c.ftsScore());
+    }
+    return scores;
+};
+try (Reranker reranker = Reranker.custom(mine)) { /* ... */ }
+```
+
+LanceDB only supports reranking hybrid search, so `vectorSearch`/`fullTextSearch` take no reranker.
+
 ## Try It: `example` module
 
 `bindings/java/example` is a minimal runnable app (`application` plugin) that opens a local LanceDB

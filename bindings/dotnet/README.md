@@ -161,6 +161,44 @@ using (var registry = connection.EmbeddingRegistry())
 }
 ```
 
+## Full-text, hybrid search and reranking
+
+Create an FTS index on a text column, then use `FullTextSearchAsync` for BM25 search alone, or
+`HybridSearchAsync` to combine it with a vector search. A `Reranker` merges the two result sets
+(Reciprocal Rank Fusion when none is given); every hybrid row carries a `_relevance_score`.
+
+```csharp
+await table.CreateIndexAsync(new[] { "text" }, new IndexSpec.Fts());
+
+var bm25 = await table.FullTextSearchAsync("quick fox");
+
+using var reranker = Reranker.LinearCombination(weight: 0.7f); // or Reranker.Rrf(k: 60)
+var rows = await table.HybridSearchAsync(
+    "quick fox",
+    new[] { 0.1f, 0.2f, 0.3f, 0.4f },
+    new HybridQueryOptions(Reranker: reranker, Limit: 5)
+);
+```
+
+`Reranker.Cohere(new CohereRerankerConfig(apiKey, Column: "text"))` calls Cohere's Rerank API. For
+anything else, such as a cross-encoder, implement `CustomReranker`. It receives the query and the merged
+candidates (each a JSON row plus its normalized vector distance and full-text score) and returns one
+score per candidate; higher scores rank first:
+
+```csharp
+sealed class MyReranker : CustomReranker
+{
+    public float[] Rerank(string query, RerankCandidate[] candidates) =>
+        // Replace with a real model call.
+        candidates.Select(c => (1 - (c.VectorDistance ?? 1)) + (c.FtsScore ?? 0)).ToArray();
+}
+
+using var custom = Reranker.Custom(new MyReranker());
+```
+
+LanceDB only supports reranking hybrid search, so `VectorSearchAsync`/`FullTextSearchAsync` take no
+reranker.
+
 ## Status: verified against a real build
 
 This has been generated and exercised end-to-end in the environment this was drafted in:

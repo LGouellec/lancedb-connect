@@ -161,3 +161,74 @@ public sealed record VectorQueryOptions(
             this.DistanceType?.ToInterop()
         );
 }
+
+/// <summary>Options for <see cref="Table.FullTextSearchWithOptionsAsync"/>.</summary>
+public sealed record FullTextSearchOptions(
+    /// <summary>Columns to search. When null, every column with an FTS index is searched.</summary>
+    string[]? Columns = null,
+    string? Filter = null,
+    string[]? SelectColumns = null,
+    uint? Limit = null
+)
+{
+    internal Interop.FullTextSearchOptions ToInterop() => new(Columns, Filter, SelectColumns, Limit);
+}
+
+/// <summary>How <see cref="Table.HybridSearchAsync"/> normalizes each sub-query's scores before reranking.</summary>
+public enum NormalizeMethod
+{
+    /// <summary>Min-max normalize the raw distances/scores into <c>[0, 1]</c>.</summary>
+    Score,
+    /// <summary>Replace the distances/scores with their ranks, then normalize those into <c>[0, 1]</c>.</summary>
+    Rank,
+}
+
+internal static class NormalizeMethodExtensions
+{
+    public static Interop.NormalizeMethod ToInterop(this NormalizeMethod value) =>
+        value switch
+        {
+            NormalizeMethod.Score => Interop.NormalizeMethod.Score,
+            NormalizeMethod.Rank => Interop.NormalizeMethod.Rank,
+            _ => throw new LanceDbException($"Unsupported NormalizeMethod: {value}"),
+        };
+}
+
+/// <summary>Options for <see cref="Table.HybridSearchAsync"/>.</summary>
+public sealed record HybridQueryOptions(
+    /// <summary>
+    /// Reranker combining the vector and full-text results. Defaults to <see cref="Reranker.Rrf"/>
+    /// with <c>k = 60</c> when null.
+    /// </summary>
+    Reranker? Reranker = null,
+    /// <summary>Defaults to <see cref="NormalizeMethod.Score"/> when null.</summary>
+    NormalizeMethod? Normalize = null,
+    /// <summary>Columns the full-text sub-query searches. When null, every column with an FTS index is searched.</summary>
+    string[]? FtsColumns = null,
+    /// <summary>SQL filter applied to both sub-queries.</summary>
+    string? Filter = null,
+    /// <summary>Columns to project. A <see cref="Reranker.Cohere"/> reranker's text column must be included.</summary>
+    string[]? SelectColumns = null,
+    /// <summary>Maximum number of rows each sub-query fetches and the reranked result keeps (default 10).</summary>
+    uint? Limit = null,
+    /// <summary>The vector column to search. Required when a table has more than one vector column.</summary>
+    string? Column = null,
+    uint? Nprobes = null,
+    uint? RefineFactor = null,
+    DistanceType? DistanceType = null
+)
+{
+    internal Interop.HybridQueryOptions ToInterop() =>
+        new(
+            this.Reranker?.ToInterop(),
+            Normalize?.ToInterop(),
+            FtsColumns,
+            Filter,
+            SelectColumns,
+            Limit,
+            Column,
+            Nprobes,
+            RefineFactor,
+            this.DistanceType?.ToInterop()
+        );
+}

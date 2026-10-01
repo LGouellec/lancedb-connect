@@ -129,6 +129,32 @@ public sealed class Table : IDisposable
     public Task<string[]> VectorSearchWithOptionsAsync(float[] vector, VectorQueryOptions options) =>
         Guard.RunAsync(() => _inner.VectorSearchWithOptions(vector, options.ToInterop()));
 
+    /// <summary>
+    /// Runs a BM25 full-text search for <paramref name="query"/> over every column with an FTS
+    /// index (see <see cref="IndexSpec.Fts"/>), returning the top 10 matches as JSON. Each row
+    /// carries a <c>_score</c> column.
+    /// </summary>
+    public Task<string[]> FullTextSearchAsync(string query) => Guard.RunAsync(() => _inner.FullTextSearch(query));
+
+    /// <summary>
+    /// Runs a BM25 full-text search for <paramref name="query"/> with custom options (searched
+    /// columns, filter, projection, limit).
+    /// </summary>
+    public Task<string[]> FullTextSearchWithOptionsAsync(string query, FullTextSearchOptions options) =>
+        Guard.RunAsync(() => _inner.FullTextSearchWithOptions(query, options.ToInterop()));
+
+    /// <summary>
+    /// Runs a hybrid search: a vector search against <paramref name="vector"/> and a full-text
+    /// search for <paramref name="query"/>, whose results are combined by
+    /// <see cref="HybridQueryOptions.Reranker"/> (Reciprocal Rank Fusion by default). Requires an
+    /// FTS index (see <see cref="IndexSpec.Fts"/>).
+    ///
+    /// Rows are returned best-first as JSON, each carrying a <c>_relevance_score</c> column; the
+    /// sub-queries' own <c>_distance</c>/<c>_score</c> columns are dropped.
+    /// </summary>
+    public Task<string[]> HybridSearchAsync(string query, float[] vector, HybridQueryOptions? options = null) =>
+        Guard.RunAsync(() => _inner.HybridSearch(query, vector, (options ?? new HybridQueryOptions()).ToInterop()));
+
     /// <summary>The table's current version number.</summary>
     public Task<ulong> VersionAsync() => Guard.RunAsync(() => _inner.Version());
 

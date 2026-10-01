@@ -4543,7 +4543,10 @@ version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-json",
+ "arrow-ord",
  "arrow-schema",
+ "arrow-select",
+ "async-trait",
  "aws-config",
  "aws-sdk-bedrockruntime",
  "futures",

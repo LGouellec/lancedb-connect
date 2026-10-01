@@ -13,6 +13,9 @@ pub(crate) enum LanceDbBindingError {
     #[error("query vector cannot be empty")]
     EmptyVector,
 
+    #[error("full-text search query cannot be empty")]
+    EmptyFtsQuery,
+
     #[error("at least one row must be provided")]
     EmptyRows,
 

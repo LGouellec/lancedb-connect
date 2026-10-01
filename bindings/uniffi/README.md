@@ -40,7 +40,29 @@ cargo test
   drop, drop-all, list names.
 - **Rows**: `add` / `add_with_options` (append vs. overwrite), `delete`, `update` / `update_with_options`.
 - **Querying**: plain filtered scans and vector search, both with a `_with_options` variant for filter,
-  projection, limit, probing, refine factor, and distance metric.
+  projection, limit, probing, refine factor, and distance metric. BM25 full-text search
+  (`full_text_search` / `full_text_search_with_options`, over an FTS index) and hybrid search
+  (`hybrid_search`: vector + full-text, merged by a reranker).
+- **Reranking** (`src/reranker.rs`): an opaque `Reranker` passed via `HybridQueryOptions::reranker`,
+  built with one of:
+  - `Reranker::rrf(k)`: `lancedb`'s own Reciprocal Rank Fusion (`k` defaults to 60) -- also what
+    `hybrid_search` uses when no reranker is given;
+  - `Reranker::linear_combination(weight)`: `weight * (1 - vector_distance) + (1 - weight) * fts_score`
+    over the normalized sub-query scores (`weight` defaults to 0.7), like the Python SDK's
+    `LinearCombinationReranker`;
+  - `Reranker::cohere(CohereRerankerConfig)`: Cohere's Rerank API (`/v2/rerank`, default model
+    `rerank-v3.5`), called directly with `reqwest` like the Cohere embedding provider -- the `lancedb`
+    crate has no Rust implementation of it;
+  - `Reranker::custom(CustomReranker)`: a foreign-implemented `with_foreign` trait that receives the query
+    and the merged candidates (`RerankCandidate`: JSON row plus normalized vector distance / FTS score)
+    and returns one score per candidate -- the hook for cross-encoders or other reranking APIs. It is
+    called on a blocking thread (`spawn_blocking`), so it may block.
+
+  `HybridQueryOptions::normalize` picks `NormalizeMethod::Score` (default) or `Rank`. Hybrid results
+  carry `_relevance_score` and drop `_rowid`/`_distance`/`_score` (after `lancedb` merges the two result
+  sets those columns mix both sub-queries' values). `lancedb` 0.39.0 only reranks hybrid search, so
+  plain vector or full-text searches can't take a reranker. Its min-max normalization maps tied
+  sub-query scores to 0, so rows with equal BM25 scores contribute nothing to a score-based reranker.
 - **Indexing**: `create_index` / `create_index_with_options` for BTree, Bitmap, FTS, and the IVF-Flat/PQ/SQ
   and IVF-HNSW-PQ vector index families; `drop_index`, `list_indices`.
 - **Versioning**: `version`, `checkout`, `checkout_latest`.

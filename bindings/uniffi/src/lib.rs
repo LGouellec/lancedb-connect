@@ -5,6 +5,7 @@ mod embedding;
 mod embedding_providers;
 mod error;
 mod index;
+mod reranker;
 mod table;
 mod types;
 mod validation;
@@ -19,12 +20,14 @@ pub use embedding_providers::{
 };
 pub use error::Error;
 pub use index::Index;
+pub use reranker::{CohereRerankerConfig, CustomReranker, RerankCandidate, Reranker};
 pub use table::Table;
 pub use types::{
     AddMode, AddOptions, AddResult, ClientConfig, ColumnUpdate, ConnectOptions,
-    CreateIndexOptions, DataType, DeleteResult, DistanceType, IndexInfo, OAuthConfig, OAuthFlow,
-    OpenTableOptions, QueryOptions, RetryConfig, SchemaField, TimeoutConfig, TlsConfig,
-    UpdateOptions, UpdateResult, VectorQueryOptions,
+    CreateIndexOptions, DataType, DeleteResult, DistanceType, FullTextSearchOptions,
+    HybridQueryOptions, IndexInfo, NormalizeMethod, OAuthConfig, OAuthFlow, OpenTableOptions,
+    QueryOptions, RetryConfig, SchemaField, TimeoutConfig, TlsConfig, UpdateOptions,
+    UpdateResult, VectorQueryOptions,
 };
 
 uniffi::setup_scaffolding!("lancedb");

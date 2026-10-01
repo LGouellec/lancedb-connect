@@ -165,6 +165,12 @@ connect-standalone.sh /path/to/worker.properties \
 Or, against a distributed worker, `POST` a connector config built from the same properties to
 `http://<worker>:8083/connectors`.
 
+### With Docker
+
+`docker/` has a docker-compose stack with a KRaft Kafka broker and a Connect worker that has this
+connector installed. The worker image builds the native library for Linux and runs on JDK 25.
+Run `docker/test.sh` for an end-to-end smoke test; see `docker/README.md` for details.
+
 ## Build and test
 
 Run from this directory:

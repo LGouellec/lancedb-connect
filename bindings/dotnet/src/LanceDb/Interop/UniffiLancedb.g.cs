@@ -868,6 +868,16 @@ static class _UniFFILib
         ref UniffiRustCallStatus _uniffi_out_err
     );
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void UniffiCallbackInterfaceCustomRerankerMethod0(
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiVTableCallbackInterfaceEmbeddingFunction
     {
@@ -878,11 +888,20 @@ static class _UniFFILib
         public IntPtr @computeQueryEmbeddings;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UniffiVTableCallbackInterfaceCustomReranker
+    {
+        public IntPtr @uniffiFree;
+        public IntPtr @uniffiClone;
+        public IntPtr @rerank;
+    }
+
     static _UniFFILib()
     {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
 
+        UniffiCallbackInterfaceCustomReranker.Register();
         UniffiCallbackInterfaceEmbeddingFunction.Register();
     }
 
@@ -1309,6 +1328,138 @@ static class _UniFFILib
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+    ulong uniffi_lancedb_uniffi_fn_clone_customreranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    void uniffi_lancedb_uniffi_fn_free_customreranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    void uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(
+        IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceCustomReranker*/
+        @vtable
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    RustBuffer uniffi_lancedb_uniffi_fn_method_customreranker_rerank(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_clone_reranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    void uniffi_lancedb_uniffi_fn_free_reranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_custom(
+        ulong @reranker,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(
+        RustBuffer @weight,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(
+        RustBuffer @k,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
     ulong uniffi_lancedb_uniffi_fn_clone_table(
         ulong @handle,
         ref UniffiRustCallStatus _uniffi_out_err
@@ -1454,6 +1605,45 @@ static class _UniFFILib
     ulong uniffi_lancedb_uniffi_fn_method_table_embedding_registry(
         ulong @ptr,
         ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search(ulong @ptr, RustBuffer @query);
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @options
+    );
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ulong uniffi_lancedb_uniffi_fn_method_table_hybrid_search(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @vector,
+        RustBuffer @options
     );
 
 #if NET8_0_OR_GREATER
@@ -2462,6 +2652,16 @@ static class _UniFFILib
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+    ushort uniffi_lancedb_uniffi_checksum_method_customreranker_rerank();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
     ushort uniffi_lancedb_uniffi_checksum_method_table_add();
 
 #if NET8_0_OR_GREATER
@@ -2572,6 +2772,36 @@ static class _UniFFILib
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+    ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_method_table_hybrid_search();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
     ushort uniffi_lancedb_uniffi_checksum_method_table_list_indices();
 
 #if NET8_0_OR_GREATER
@@ -2673,6 +2903,46 @@ static class _UniFFILib
     public static extern
 #endif
     ushort uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_custom();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf();
 
 #if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
@@ -2943,6 +3213,15 @@ static class _UniFFILib
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_customreranker_rerank();
+            if (checksum != 21486)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_customreranker_rerank` checksum `21486`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_add();
             if (checksum != 23952)
             {
@@ -3046,6 +3325,35 @@ static class _UniFFILib
             }
         }
         {
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search();
+            if (checksum != 13789)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search` checksum `13789`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options();
+            if (checksum != 1296)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options` checksum `1296`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_hybrid_search();
+            if (checksum != 31794)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_hybrid_search` checksum `31794`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_list_indices();
             if (checksum != 28508)
             {
@@ -3145,6 +3453,43 @@ static class _UniFFILib
             {
                 throw new UniffiContractChecksumException(
                     $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new` checksum `48910`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere();
+            if (checksum != 7441)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere` checksum `7441`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_custom();
+            if (checksum != 29676)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_custom` checksum `29676`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination();
+            if (checksum != 30053)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination` checksum `30053`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf();
+            if (checksum != 64191)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf` checksum `64191`, library returned `{checksum}`"
                 );
             }
         }
@@ -4029,6 +4374,396 @@ class FfiConverterTypeConnection : FfiConverter<Connection, ulong>
 }
 
 /// <summary>
+/// A user-supplied reranker for hybrid search results.
+///
+/// Implement this on the foreign side (e.g. a Java class calling a cross-encoder model or a
+/// reranking API) and wrap it with [`Reranker::custom`]. It receives the de-duplicated union
+/// of the vector and full-text candidates and returns one relevance score per candidate, in
+/// the same order; higher scores rank first.
+/// </summary>
+internal interface CustomReranker
+{
+    /// <summary>
+    /// Scores `candidates` against the full-text `query`. Must return exactly one score per
+    /// candidate.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    float[] Rerank(string @query, RerankCandidate[] @candidates);
+}
+
+/// <summary>
+/// A user-supplied reranker for hybrid search results.
+///
+/// Implement this on the foreign side (e.g. a Java class calling a cross-encoder model or a
+/// reranking API) and wrap it with [`Reranker::custom`]. It receives the de-duplicated union
+/// of the vector and full-text candidates and returns one relevance score per candidate, in
+/// the same order; higher scores rank first.
+/// </summary>
+internal class CustomRerankerImpl : CustomReranker, IDisposable
+{
+    protected ulong pointer;
+    private int _wasDestroyed = 0;
+    private long _callCounter = 1;
+
+    public CustomRerankerImpl(ulong pointer)
+    {
+        this.pointer = pointer;
+    }
+
+    ~CustomRerankerImpl()
+    {
+        Destroy();
+    }
+
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_customreranker(this.pointer, ref status);
+            }
+        );
+    }
+
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_customreranker(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
+    }
+
+    public void Destroy()
+    {
+        // Only allow a single call to this method.
+        if (Interlocked.CompareExchange(ref _wasDestroyed, 1, 0) == 0)
+        {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (Interlocked.Decrement(ref _callCounter) == 0)
+            {
+                FreeRustArcPtr();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Destroy();
+        GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
+    }
+
+    private void IncrementCallCounter()
+    {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        long count;
+        do
+        {
+            count = Interlocked.Read(ref _callCounter);
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
+        } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
+    }
+
+    private void DecrementCallCounter()
+    {
+        // This decrement always matches the increment we performed above.
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
+            FreeRustArcPtr();
+        }
+    }
+
+    internal void CallWithPointer(Action<ulong> action)
+    {
+        IncrementCallCounter();
+        try
+        {
+            action(CloneRustArcPtr());
+        }
+        finally
+        {
+            DecrementCallCounter();
+        }
+    }
+
+    internal T CallWithPointer<T>(Func<ulong, T> func)
+    {
+        IncrementCallCounter();
+        try
+        {
+            return func(CloneRustArcPtr());
+        }
+        finally
+        {
+            DecrementCallCounter();
+        }
+    }
+
+    /// <summary>
+    /// Scores `candidates` against the full-text `query`. Must return exactly one score per
+    /// candidate.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public float[] Rerank(string @query, RerankCandidate[] @candidates)
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterSequenceFloat.INSTANCE.Lift(
+                _UniffiHelpers.RustCallWithError(
+                    FfiConverterTypeError.INSTANCE,
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_customreranker_rerank(
+                            thisPtr,
+                            FfiConverterString.INSTANCE.Lower(@query),
+                            FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lower(@candidates),
+                            ref _status
+                        )
+                )
+            )
+        );
+    }
+}
+
+class UniffiCallbackInterfaceCustomReranker
+{
+    static void Rerank(
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    )
+    {
+        var handle = @uniffiHandle;
+        try
+        {
+            if (
+                !FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(
+                    handle,
+                    out var uniffiObject
+                )
+            )
+            {
+                throw new InternalException($"No callback in handlemap '{handle}'");
+            }
+            var result = uniffiObject.Rerank(
+                FfiConverterString.INSTANCE.Lift(@query),
+                FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lift(@candidates)
+            );
+            unsafe
+            {
+                *(RustBuffer*)uniffiOutReturn = FfiConverterSequenceFloat.INSTANCE.Lower(result);
+            }
+
+            _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                _uniffi_out_err.code = UniffiCallbackResponseStatus.ERROR;
+                _uniffi_out_err.error_buf = FfiConverterTypeError.INSTANCE.Lower(e);
+            }
+            catch
+            {
+                _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
+            }
+        }
+        catch (System.Exception e)
+        {
+            _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
+            try
+            {
+                _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
+            }
+            catch { }
+        }
+    }
+
+    static void UniffiFree(ulong @handle)
+    {
+        FfiConverterTypeCustomReranker.INSTANCE.handleMap.Remove(@handle);
+    }
+
+    static ulong UniffiClone(ulong @handle)
+    {
+        try
+        {
+            if (!FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(@handle, out var obj))
+            {
+                throw new InternalException($"No callback in handlemap '{@handle}'");
+            }
+            return FfiConverterTypeCustomReranker.INSTANCE.handleMap.Insert(obj);
+        }
+        catch (System.Exception)
+        {
+            return 0; // 0 is never a valid handle; ConcurrentHandleMap starts at 1
+        }
+    }
+
+    static _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0 _m0 =
+        new _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0(Rerank);
+    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free =
+        new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
+    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone =
+        new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
+
+    private static GCHandle? _vtablePin;
+
+    public static void Register()
+    {
+        if (_vtablePin.HasValue)
+            return;
+        _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker _vtable =
+            new _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker
+            {
+                @rerank = Marshal.GetFunctionPointerForDelegate(_m0),
+                @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
+                @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
+            };
+
+        // Pin the vtable so the GC never moves it. The GCHandle is intentionally never freed —
+        // this pin must remain valid for the process lifetime.
+        _vtablePin = GCHandle.Alloc(_vtable, GCHandleType.Pinned);
+        _UniFFILib.uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(
+            _vtablePin.Value.AddrOfPinnedObject()
+        );
+    }
+}
+
+class ConcurrentHandleMap<T>
+    where T : notnull
+{
+    readonly ConcurrentDictionary<ulong, T> _map = new();
+
+    // Handles are odd numbers (1, 3, 5, ...) — the lowest bit must always be set.
+    // Rust uses (handle & 1) to distinguish foreign-language handles from Rust Arc
+    // pointers, which are always even due to memory alignment. See uniffi_core/src/ffi/handle.rs.
+    const long HANDLE_INITIAL = 1;
+    const long HANDLE_DELTA = 2;
+    long _currentHandle = HANDLE_INITIAL - HANDLE_DELTA;
+
+    public ulong Insert(T obj)
+    {
+        var handle = (ulong)Interlocked.Add(ref _currentHandle, HANDLE_DELTA);
+        if (!_map.TryAdd(handle, obj))
+        {
+            throw new InternalException("ConcurrentHandleMap: Duplicate handle");
+        }
+        return handle;
+    }
+
+    public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result)
+    {
+        return _map.TryGetValue(handle, out result);
+    }
+
+    public T Get(ulong handle)
+    {
+        if (_map.TryGetValue(handle, out var result))
+        {
+            return result;
+        }
+        else
+        {
+            throw new InternalException("ConcurrentHandleMap: Invalid handle");
+        }
+    }
+
+    public bool Remove(ulong handle)
+    {
+        return _map.TryRemove(handle, out _);
+    }
+
+    public bool Remove(ulong handle, [NotNullWhen(true)] out T? result)
+    {
+        return _map.TryRemove(handle, out result);
+    }
+}
+
+static class UniffiCallbackResponseStatus
+{
+    public static sbyte SUCCESS = 0;
+    public static sbyte ERROR = 1;
+    public static sbyte UNEXPECTED_ERROR = 2;
+}
+
+class FfiConverterTypeCustomReranker : FfiConverter<CustomReranker, ulong>
+{
+    public ConcurrentHandleMap<CustomReranker> handleMap =
+        new ConcurrentHandleMap<CustomReranker>();
+
+    public static FfiConverterTypeCustomReranker INSTANCE = new FfiConverterTypeCustomReranker();
+
+    static FfiConverterTypeCustomReranker()
+    {
+        UniffiCallbackInterfaceCustomReranker.Register();
+    }
+
+    public override ulong Lower(CustomReranker value)
+    {
+        if (value is CustomRerankerImpl rustObj)
+        {
+            // Rust-implemented object. Clone the handle and return it.
+            return rustObj.CallWithPointer(thisPtr => thisPtr);
+        }
+        else
+        {
+            // C# object, generate a new handle map entry and return it.
+            return handleMap.Insert(value);
+        }
+    }
+
+    public override CustomReranker Lift(ulong value)
+    {
+        if ((value & 1UL) == 0UL)
+        {
+            // Rust-generated handle, construct a new wrapper.
+            return new CustomRerankerImpl(value);
+        }
+        else
+        {
+            // C#-generated handle, retrieve and remove from the handle map.
+            if (handleMap.Remove(value, out var obj))
+            {
+                return obj;
+            }
+            else
+            {
+                throw new InternalException($"No callback in handlemap '{value}'");
+            }
+        }
+    }
+
+    public override CustomReranker Read(BigEndianStream stream)
+    {
+        return Lift(stream.ReadULong());
+    }
+
+    public override int AllocationSize(CustomReranker value)
+    {
+        return 8;
+    }
+
+    public override void Write(CustomReranker value, BigEndianStream stream)
+    {
+        stream.WriteULong(Lower(value));
+    }
+}
+
+/// <summary>
 /// A user-supplied function that embeds text into a fixed-size vector.
 ///
 /// Implement this on the foreign side (e.g. a Java class calling out to an embedding model
@@ -4473,63 +5208,6 @@ class UniffiCallbackInterfaceEmbeddingFunction
             _vtablePin.Value.AddrOfPinnedObject()
         );
     }
-}
-
-class ConcurrentHandleMap<T>
-    where T : notnull
-{
-    readonly ConcurrentDictionary<ulong, T> _map = new();
-
-    // Handles are odd numbers (1, 3, 5, ...) — the lowest bit must always be set.
-    // Rust uses (handle & 1) to distinguish foreign-language handles from Rust Arc
-    // pointers, which are always even due to memory alignment. See uniffi_core/src/ffi/handle.rs.
-    const long HANDLE_INITIAL = 1;
-    const long HANDLE_DELTA = 2;
-    long _currentHandle = HANDLE_INITIAL - HANDLE_DELTA;
-
-    public ulong Insert(T obj)
-    {
-        var handle = (ulong)Interlocked.Add(ref _currentHandle, HANDLE_DELTA);
-        if (!_map.TryAdd(handle, obj))
-        {
-            throw new InternalException("ConcurrentHandleMap: Duplicate handle");
-        }
-        return handle;
-    }
-
-    public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result)
-    {
-        return _map.TryGetValue(handle, out result);
-    }
-
-    public T Get(ulong handle)
-    {
-        if (_map.TryGetValue(handle, out var result))
-        {
-            return result;
-        }
-        else
-        {
-            throw new InternalException("ConcurrentHandleMap: Invalid handle");
-        }
-    }
-
-    public bool Remove(ulong handle)
-    {
-        return _map.TryRemove(handle, out _);
-    }
-
-    public bool Remove(ulong handle, [NotNullWhen(true)] out T? result)
-    {
-        return _map.TryRemove(handle, out result);
-    }
-}
-
-static class UniffiCallbackResponseStatus
-{
-    public static sbyte SUCCESS = 0;
-    public static sbyte ERROR = 1;
-    public static sbyte UNEXPECTED_ERROR = 2;
 }
 
 class FfiConverterTypeEmbeddingFunction : FfiConverter<EmbeddingFunction, ulong>
@@ -5036,6 +5714,227 @@ class FfiConverterTypeEmbeddingRegistry : FfiConverter<EmbeddingRegistry, ulong>
 }
 
 /// <summary>
+/// A reranker that combines vector and full-text results in [`crate::Table::hybrid_search`].
+/// </summary>
+internal interface IReranker { }
+
+/// <summary>
+/// A reranker that combines vector and full-text results in [`crate::Table::hybrid_search`].
+/// </summary>
+internal class Reranker : IReranker, IDisposable
+{
+    protected ulong pointer;
+    private int _wasDestroyed = 0;
+    private long _callCounter = 1;
+
+    public Reranker(ulong pointer)
+    {
+        this.pointer = pointer;
+    }
+
+    ~Reranker()
+    {
+        Destroy();
+    }
+
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_reranker(this.pointer, ref status);
+            }
+        );
+    }
+
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_reranker(this.pointer, ref status);
+            }
+        );
+    }
+
+    public void Destroy()
+    {
+        // Only allow a single call to this method.
+        if (Interlocked.CompareExchange(ref _wasDestroyed, 1, 0) == 0)
+        {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (Interlocked.Decrement(ref _callCounter) == 0)
+            {
+                FreeRustArcPtr();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Destroy();
+        GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
+    }
+
+    private void IncrementCallCounter()
+    {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        long count;
+        do
+        {
+            count = Interlocked.Read(ref _callCounter);
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
+        } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
+    }
+
+    private void DecrementCallCounter()
+    {
+        // This decrement always matches the increment we performed above.
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
+            FreeRustArcPtr();
+        }
+    }
+
+    internal void CallWithPointer(Action<ulong> action)
+    {
+        IncrementCallCounter();
+        try
+        {
+            action(CloneRustArcPtr());
+        }
+        finally
+        {
+            DecrementCallCounter();
+        }
+    }
+
+    internal T CallWithPointer<T>(Func<ulong, T> func)
+    {
+        IncrementCallCounter();
+        try
+        {
+            return func(CloneRustArcPtr());
+        }
+        finally
+        {
+            DecrementCallCounter();
+        }
+    }
+
+    /// <summary>
+    /// Reranks with Cohere's Rerank API, sending `config.column`'s values as the documents.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public static Reranker Cohere(CohereRerankerConfig @config)
+    {
+        return new Reranker(
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(
+                        FfiConverterTypeCohereRerankerConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
+    }
+
+    /// <summary>
+    /// Wraps a foreign [`CustomReranker`].
+    /// </summary>
+    public static Reranker Custom(CustomReranker @reranker)
+    {
+        return new Reranker(
+            _UniffiHelpers.RustCall(
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_custom(
+                        FfiConverterTypeCustomReranker.INSTANCE.Lower(@reranker),
+                        ref _status
+                    )
+            )
+        );
+    }
+
+    /// <summary>
+    /// Scores each row as `weight * (1 - vector_distance) + (1 - weight) * fts_score`, using the
+    /// normalized sub-query scores; a row missing from one sub-query gets `0` for its term.
+    /// `weight` defaults to 0.7 and must be within `[0, 1]`.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public static Reranker LinearCombination(float? @weight)
+    {
+        return new Reranker(
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(
+                        FfiConverterOptionalFloat.INSTANCE.Lower(@weight),
+                        ref _status
+                    )
+            )
+        );
+    }
+
+    /// <summary>
+    /// Reciprocal Rank Fusion: each row scores `sum(1 / (rank + k))` over the sub-queries it
+    /// appears in. `k` defaults to 60. This is what hybrid search uses when no reranker is set.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public static Reranker Rrf(float? @k)
+    {
+        return new Reranker(
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(
+                        FfiConverterOptionalFloat.INSTANCE.Lower(@k),
+                        ref _status
+                    )
+            )
+        );
+    }
+}
+
+class FfiConverterTypeReranker : FfiConverter<Reranker, ulong>
+{
+    public static FfiConverterTypeReranker INSTANCE = new FfiConverterTypeReranker();
+
+    public override ulong Lower(Reranker value)
+    {
+        return value.CallWithPointer(thisPtr => thisPtr);
+    }
+
+    public override Reranker Lift(ulong value)
+    {
+        return new Reranker(value);
+    }
+
+    public override Reranker Read(BigEndianStream stream)
+    {
+        return Lift(stream.ReadULong());
+    }
+
+    public override int AllocationSize(Reranker value)
+    {
+        return 8;
+    }
+
+    public override void Write(Reranker value, BigEndianStream stream)
+    {
+        stream.WriteULong(Lower(value));
+    }
+}
+
+/// <summary>
 /// A handle to a LanceDB table.
 ///
 /// Created with [`crate::Connection::open_table`],
@@ -5118,6 +6017,33 @@ internal interface ITable
     /// connection or process, whose registry starts out empty.
     /// </summary>
     EmbeddingRegistry EmbeddingRegistry();
+
+    /// <summary>
+    /// Runs a BM25 full-text search for `query` over every column with an FTS index (see
+    /// [`crate::Index::Fts`]), returning the top 10 matches. Each row carries a `_score`
+    /// column.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    Task<string[]> FullTextSearch(string @query);
+
+    /// <summary>
+    /// Runs a BM25 full-text search for `query` with custom options (searched columns, filter,
+    /// projection, limit).
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    Task<string[]> FullTextSearchWithOptions(string @query, FullTextSearchOptions @options);
+
+    /// <summary>
+    /// Runs a hybrid search: a vector search against `vector` and a full-text search for
+    /// `query`, whose results are combined by `options.reranker` (Reciprocal Rank Fusion by
+    /// default). Requires an FTS index (see [`crate::Index::Fts`]).
+    ///
+    /// Rows are returned best-first, each carrying a `_relevance_score` column; the
+    /// sub-queries' own `_distance`/`_score` columns are dropped, since after merging they no
+    /// longer mean the same thing on every row.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    Task<string[]> HybridSearch(string @query, float[] @vector, HybridQueryOptions @options);
 
     /// <summary>
     /// Lists every index currently configured on the table.
@@ -5658,6 +6584,142 @@ internal class Table : ITable, IDisposable
                         )
                 )
             )
+        );
+    }
+
+    /// <summary>
+    /// Runs a BM25 full-text search for `query` over every column with an FTS index (see
+    /// [`crate::Index::Fts`]), returning the top 10 matches. Each row carries a `_score`
+    /// column.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public async Task<string[]> FullTextSearch(string @query)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
+    }
+
+    /// <summary>
+    /// Runs a BM25 full-text search for `query` with custom options (searched columns, filter,
+    /// projection, limit).
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public async Task<string[]> FullTextSearchWithOptions(
+        string @query,
+        FullTextSearchOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query),
+                    FfiConverterTypeFullTextSearchOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
+    }
+
+    /// <summary>
+    /// Runs a hybrid search: a vector search against `vector` and a full-text search for
+    /// `query`, whose results are combined by `options.reranker` (Reciprocal Rank Fusion by
+    /// default). Requires an FTS index (see [`crate::Index::Fts`]).
+    ///
+    /// Rows are returned best-first, each carrying a `_relevance_score` column; the
+    /// sub-queries' own `_distance`/`_score` columns are dropped, since after merging they no
+    /// longer mean the same thing on every row.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public async Task<string[]> HybridSearch(
+        string @query,
+        float[] @vector,
+        HybridQueryOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_hybrid_search(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query),
+                    FfiConverterSequenceFloat.INSTANCE.Lower(@vector),
+                    FfiConverterTypeHybridQueryOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
         );
     }
 
@@ -6384,6 +7446,70 @@ class FfiConverterTypeCohereEmbeddingConfig : FfiConverterRustBuffer<CohereEmbed
 }
 
 /// <summary>
+/// Configuration for [`Reranker::cohere`]. Calls Cohere's Rerank API
+/// (<https://docs.cohere.com/reference/rerank>) directly.
+/// </summary>
+/// <param name="Column">
+/// The text column whose values are sent to Cohere as the documents to rerank.
+/// </param>
+/// <param name="Model">
+/// Defaults to `"rerank-v3.5"`. See <https://docs.cohere.com/docs/rerank> for the full,
+/// evolving model list.
+/// </param>
+/// <param name="ApiBase">
+/// Overrides the default `https://api.cohere.com` base URL.
+/// </param>
+internal record CohereRerankerConfig(
+    string ApiKey,
+    /// <summary>
+    /// The text column whose values are sent to Cohere as the documents to rerank.
+    /// </summary>
+    string Column,
+    /// <summary>
+    /// Defaults to `"rerank-v3.5"`. See <https://docs.cohere.com/docs/rerank> for the full,
+    /// evolving model list.
+    /// </summary>
+    string? Model,
+    /// <summary>
+    /// Overrides the default `https://api.cohere.com` base URL.
+    /// </summary>
+    string? ApiBase
+) { }
+
+class FfiConverterTypeCohereRerankerConfig : FfiConverterRustBuffer<CohereRerankerConfig>
+{
+    public static FfiConverterTypeCohereRerankerConfig INSTANCE =
+        new FfiConverterTypeCohereRerankerConfig();
+
+    public override CohereRerankerConfig Read(BigEndianStream stream)
+    {
+        return new CohereRerankerConfig(
+            ApiKey: FfiConverterString.INSTANCE.Read(stream),
+            Column: FfiConverterString.INSTANCE.Read(stream),
+            Model: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ApiBase: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CohereRerankerConfig value)
+    {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Column)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Model)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiBase);
+    }
+
+    public override void Write(CohereRerankerConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterString.INSTANCE.Write(value.Column, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Model, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+    }
+}
+
+/// <summary>
 /// One `SET column = expression` clause for [`crate::Table::update`] and
 /// [`crate::Table::update_with_options`].
 ///
@@ -6753,6 +7879,73 @@ class FfiConverterTypeEmbeddingColumn : FfiConverterRustBuffer<EmbeddingColumn>
 }
 
 /// <summary>
+/// Options for [`crate::Table::full_text_search_with_options`].
+/// </summary>
+/// <param name="Columns">
+/// Columns to search. When absent, every column with an FTS index is searched.
+/// </param>
+/// <param name="Filter">
+/// SQL filter restricting which rows are considered.
+/// </param>
+/// <param name="SelectColumns">
+/// Columns to project. When absent, every column is returned.
+/// </param>
+/// <param name="Limit">
+/// Maximum number of rows to return. Defaults to LanceDB's own default (10) when absent.
+/// </param>
+internal record FullTextSearchOptions(
+    /// <summary>
+    /// Columns to search. When absent, every column with an FTS index is searched.
+    /// </summary>
+    string[]? Columns,
+    /// <summary>
+    /// SQL filter restricting which rows are considered.
+    /// </summary>
+    string? Filter,
+    /// <summary>
+    /// Columns to project. When absent, every column is returned.
+    /// </summary>
+    string[]? SelectColumns,
+    /// <summary>
+    /// Maximum number of rows to return. Defaults to LanceDB's own default (10) when absent.
+    /// </summary>
+    uint? Limit
+) { }
+
+class FfiConverterTypeFullTextSearchOptions : FfiConverterRustBuffer<FullTextSearchOptions>
+{
+    public static FfiConverterTypeFullTextSearchOptions INSTANCE =
+        new FfiConverterTypeFullTextSearchOptions();
+
+    public override FullTextSearchOptions Read(BigEndianStream stream)
+    {
+        return new FullTextSearchOptions(
+            Columns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
+            Filter: FfiConverterOptionalString.INSTANCE.Read(stream),
+            SelectColumns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
+            Limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FullTextSearchOptions value)
+    {
+        return 0
+            + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.Columns)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter)
+            + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.SelectColumns)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Limit);
+    }
+
+    public override void Write(FullTextSearchOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.Columns, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+    }
+}
+
+/// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_gemini`]. Calls the Google Gemini
 /// embeddings API (<https://ai.google.dev/gemini-api/docs/embeddings>) directly -- there is no
 /// Rust implementation of it in the `lancedb` crate.
@@ -6836,6 +8029,164 @@ class FfiConverterTypeGeminiEmbeddingConfig : FfiConverterRustBuffer<GeminiEmbed
         FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
         FfiConverterOptionalString.INSTANCE.Write(value.TaskType, stream);
         FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+    }
+}
+
+/// <summary>
+/// Options for [`crate::Table::hybrid_search`].
+/// </summary>
+/// <param name="Reranker">
+/// Reranker combining the vector and full-text results. Defaults to
+/// [`crate::Reranker::rrf`] with `k = 60` when absent.
+/// </param>
+/// <param name="Normalize">
+/// How each sub-query's scores are normalized before reranking. Defaults to
+/// [`NormalizeMethod::Score`].
+/// </param>
+/// <param name="FtsColumns">
+/// Columns the full-text sub-query searches. When absent, every column with an FTS index is
+/// searched.
+/// </param>
+/// <param name="Filter">
+/// SQL filter applied to both sub-queries.
+/// </param>
+/// <param name="SelectColumns">
+/// Columns to project. When absent, every column is returned. A
+/// [`crate::Reranker::cohere`] reranker's text column must be included.
+/// </param>
+/// <param name="Limit">
+/// Maximum number of rows each sub-query fetches and the reranked result keeps. Defaults to
+/// LanceDB's own default (10) when absent.
+/// </param>
+/// <param name="Column">
+/// The vector column to search. Required when a table has more than one vector column;
+/// otherwise LanceDB infers it.
+/// </param>
+/// <param name="Nprobes">
+/// Number of IVF partitions to probe. Higher values trade latency for recall.
+/// </param>
+/// <param name="RefineFactor">
+/// Over-fetch this many times `limit` vector candidates before final ranking.
+/// </param>
+/// <param name="DistanceType">
+/// Distance metric for the vector sub-query. Defaults to the metric the index was built
+/// with, or L2 for an unindexed search.
+/// </param>
+internal record HybridQueryOptions(
+    /// <summary>
+    /// Reranker combining the vector and full-text results. Defaults to
+    /// [`crate::Reranker::rrf`] with `k = 60` when absent.
+    /// </summary>
+    Reranker? Reranker,
+    /// <summary>
+    /// How each sub-query's scores are normalized before reranking. Defaults to
+    /// [`NormalizeMethod::Score`].
+    /// </summary>
+    NormalizeMethod? Normalize,
+    /// <summary>
+    /// Columns the full-text sub-query searches. When absent, every column with an FTS index is
+    /// searched.
+    /// </summary>
+    string[]? FtsColumns,
+    /// <summary>
+    /// SQL filter applied to both sub-queries.
+    /// </summary>
+    string? Filter,
+    /// <summary>
+    /// Columns to project. When absent, every column is returned. A
+    /// [`crate::Reranker::cohere`] reranker's text column must be included.
+    /// </summary>
+    string[]? SelectColumns,
+    /// <summary>
+    /// Maximum number of rows each sub-query fetches and the reranked result keeps. Defaults to
+    /// LanceDB's own default (10) when absent.
+    /// </summary>
+    uint? Limit,
+    /// <summary>
+    /// The vector column to search. Required when a table has more than one vector column;
+    /// otherwise LanceDB infers it.
+    /// </summary>
+    string? Column,
+    /// <summary>
+    /// Number of IVF partitions to probe. Higher values trade latency for recall.
+    /// </summary>
+    uint? Nprobes,
+    /// <summary>
+    /// Over-fetch this many times `limit` vector candidates before final ranking.
+    /// </summary>
+    uint? RefineFactor,
+    /// <summary>
+    /// Distance metric for the vector sub-query. Defaults to the metric the index was built
+    /// with, or L2 for an unindexed search.
+    /// </summary>
+    DistanceType? DistanceType
+) : IDisposable
+{
+    public void Dispose()
+    {
+        FFIObjectUtil.DisposeAll(
+            this.Reranker,
+            this.Normalize,
+            this.FtsColumns,
+            this.Filter,
+            this.SelectColumns,
+            this.Limit,
+            this.Column,
+            this.Nprobes,
+            this.RefineFactor,
+            this.DistanceType
+        );
+    }
+}
+
+class FfiConverterTypeHybridQueryOptions : FfiConverterRustBuffer<HybridQueryOptions>
+{
+    public static FfiConverterTypeHybridQueryOptions INSTANCE =
+        new FfiConverterTypeHybridQueryOptions();
+
+    public override HybridQueryOptions Read(BigEndianStream stream)
+    {
+        return new HybridQueryOptions(
+            Reranker: FfiConverterOptionalTypeReranker.INSTANCE.Read(stream),
+            Normalize: FfiConverterOptionalTypeNormalizeMethod.INSTANCE.Read(stream),
+            FtsColumns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
+            Filter: FfiConverterOptionalString.INSTANCE.Read(stream),
+            SelectColumns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
+            Limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            Column: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Nprobes: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            RefineFactor: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            DistanceType: FfiConverterOptionalTypeDistanceType.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HybridQueryOptions value)
+    {
+        return 0
+            + FfiConverterOptionalTypeReranker.INSTANCE.AllocationSize(value.Reranker)
+            + FfiConverterOptionalTypeNormalizeMethod.INSTANCE.AllocationSize(value.Normalize)
+            + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.FtsColumns)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter)
+            + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.SelectColumns)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Limit)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Column)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Nprobes)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.RefineFactor)
+            + FfiConverterOptionalTypeDistanceType.INSTANCE.AllocationSize(value.DistanceType);
+    }
+
+    public override void Write(HybridQueryOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalTypeReranker.INSTANCE.Write(value.Reranker, stream);
+        FfiConverterOptionalTypeNormalizeMethod.INSTANCE.Write(value.Normalize, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.FtsColumns, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Column, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Nprobes, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.RefineFactor, stream);
+        FfiConverterOptionalTypeDistanceType.INSTANCE.Write(value.DistanceType, stream);
     }
 }
 
@@ -7209,6 +8560,68 @@ class FfiConverterTypeQueryOptions : FfiConverterRustBuffer<QueryOptions>
         FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
         FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
         FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+    }
+}
+
+/// <summary>
+/// One candidate row passed to [`CustomReranker::rerank`].
+/// </summary>
+/// <param name="RowJson">
+/// The row as a JSON object (the same encoding [`crate::Table::query`] returns), without
+/// LanceDB's internal `_rowid`/`_distance`/`_score` columns.
+/// </param>
+/// <param name="VectorDistance">
+/// The row's vector distance, normalized to `[0, 1]` across the vector results (`0` is the
+/// nearest), or absent if the row only matched the full-text sub-query.
+/// </param>
+/// <param name="FtsScore">
+/// The row's BM25 score, normalized to `[0, 1]` across the full-text results (`1` is the
+/// best match), or absent if the row only matched the vector sub-query.
+/// </param>
+internal record RerankCandidate(
+    /// <summary>
+    /// The row as a JSON object (the same encoding [`crate::Table::query`] returns), without
+    /// LanceDB's internal `_rowid`/`_distance`/`_score` columns.
+    /// </summary>
+    string RowJson,
+    /// <summary>
+    /// The row's vector distance, normalized to `[0, 1]` across the vector results (`0` is the
+    /// nearest), or absent if the row only matched the full-text sub-query.
+    /// </summary>
+    float? VectorDistance,
+    /// <summary>
+    /// The row's BM25 score, normalized to `[0, 1]` across the full-text results (`1` is the
+    /// best match), or absent if the row only matched the vector sub-query.
+    /// </summary>
+    float? FtsScore
+) { }
+
+class FfiConverterTypeRerankCandidate : FfiConverterRustBuffer<RerankCandidate>
+{
+    public static FfiConverterTypeRerankCandidate INSTANCE = new FfiConverterTypeRerankCandidate();
+
+    public override RerankCandidate Read(BigEndianStream stream)
+    {
+        return new RerankCandidate(
+            RowJson: FfiConverterString.INSTANCE.Read(stream),
+            VectorDistance: FfiConverterOptionalFloat.INSTANCE.Read(stream),
+            FtsScore: FfiConverterOptionalFloat.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RerankCandidate value)
+    {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.RowJson)
+            + FfiConverterOptionalFloat.INSTANCE.AllocationSize(value.VectorDistance)
+            + FfiConverterOptionalFloat.INSTANCE.AllocationSize(value.FtsScore);
+    }
+
+    public override void Write(RerankCandidate value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.RowJson, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.VectorDistance, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.FtsScore, stream);
     }
 }
 
@@ -8542,6 +9955,71 @@ class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>
 }
 
 /// <summary>
+/// How [`crate::Table::hybrid_search`] normalizes each sub-query's scores before reranking.
+/// </summary>
+internal enum NormalizeMethod : int
+{
+    /// <summary>
+    /// Min-max normalize the raw distances/scores into `[0, 1]`.
+    /// </summary>
+    Score,
+
+    /// <summary>
+    /// Replace the distances/scores with their ranks, then normalize those into `[0, 1]`.
+    /// </summary>
+    Rank,
+}
+
+class FfiConverterTypeNormalizeMethod : FfiConverterRustBuffer<NormalizeMethod>
+{
+    public static FfiConverterTypeNormalizeMethod INSTANCE = new FfiConverterTypeNormalizeMethod();
+
+    public override NormalizeMethod Read(BigEndianStream stream)
+    {
+        var value = stream.ReadInt();
+        switch (value)
+        {
+            case 1:
+                return NormalizeMethod.Score;
+            case 2:
+                return NormalizeMethod.Rank;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Read()",
+                        value
+                    )
+                );
+        }
+    }
+
+    public override int AllocationSize(NormalizeMethod value)
+    {
+        return 4;
+    }
+
+    public override void Write(NormalizeMethod value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case NormalizeMethod.Score:
+                stream.WriteInt(1);
+                break;
+            case NormalizeMethod.Rank:
+                stream.WriteInt(2);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Write()",
+                        value
+                    )
+                );
+        }
+    }
+}
+
+/// <summary>
 /// OAuth authentication flow for [`OAuthConfig`].
 /// </summary>
 internal record OAuthFlow
@@ -8966,6 +10444,46 @@ class FfiConverterOptionalTypeEmbeddingRegistry : FfiConverterRustBuffer<Embeddi
     }
 }
 
+class FfiConverterOptionalTypeReranker : FfiConverterRustBuffer<Reranker?>
+{
+    public static FfiConverterOptionalTypeReranker INSTANCE =
+        new FfiConverterOptionalTypeReranker();
+
+    public override Reranker? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
+            return null;
+        }
+        return FfiConverterTypeReranker.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(Reranker? value)
+    {
+        if (value == null)
+        {
+            return 1;
+        }
+        else
+        {
+            return 1 + FfiConverterTypeReranker.INSTANCE.AllocationSize((Reranker)value);
+        }
+    }
+
+    public override void Write(Reranker? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
+            stream.WriteByte(0);
+        }
+        else
+        {
+            stream.WriteByte(1);
+            FfiConverterTypeReranker.INSTANCE.Write((Reranker)value, stream);
+        }
+    }
+}
+
 class FfiConverterOptionalTypeClientConfig : FfiConverterRustBuffer<ClientConfig?>
 {
     public static FfiConverterOptionalTypeClientConfig INSTANCE =
@@ -9122,6 +10640,47 @@ class FfiConverterOptionalTypeDistanceType : FfiConverterRustBuffer<DistanceType
         {
             stream.WriteByte(1);
             FfiConverterTypeDistanceType.INSTANCE.Write((DistanceType)value, stream);
+        }
+    }
+}
+
+class FfiConverterOptionalTypeNormalizeMethod : FfiConverterRustBuffer<NormalizeMethod?>
+{
+    public static FfiConverterOptionalTypeNormalizeMethod INSTANCE =
+        new FfiConverterOptionalTypeNormalizeMethod();
+
+    public override NormalizeMethod? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
+            return null;
+        }
+        return FfiConverterTypeNormalizeMethod.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(NormalizeMethod? value)
+    {
+        if (value == null)
+        {
+            return 1;
+        }
+        else
+        {
+            return 1
+                + FfiConverterTypeNormalizeMethod.INSTANCE.AllocationSize((NormalizeMethod)value);
+        }
+    }
+
+    public override void Write(NormalizeMethod? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
+            stream.WriteByte(0);
+        }
+        else
+        {
+            stream.WriteByte(1);
+            FfiConverterTypeNormalizeMethod.INSTANCE.Write((NormalizeMethod)value, stream);
         }
     }
 }
@@ -9511,6 +11070,58 @@ class FfiConverterSequenceTypeIndexInfo : FfiConverterRustBuffer<IndexInfo[]>
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeIndexInfo.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+class FfiConverterSequenceTypeRerankCandidate : FfiConverterRustBuffer<RerankCandidate[]>
+{
+    public static FfiConverterSequenceTypeRerankCandidate INSTANCE =
+        new FfiConverterSequenceTypeRerankCandidate();
+
+    public override RerankCandidate[] Read(BigEndianStream stream)
+    {
+        var length = stream.ReadInt();
+        if (length == 0)
+        {
+            return [];
+        }
+
+        var result = new RerankCandidate[length];
+        var readFn = FfiConverterTypeRerankCandidate.INSTANCE.Read;
+        for (int i = 0; i < length; i++)
+        {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(RerankCandidate[] value)
+    {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null)
+        {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeRerankCandidate.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(RerankCandidate[] value, BigEndianStream stream)
+    {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null)
+        {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeRerankCandidate.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

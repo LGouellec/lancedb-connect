@@ -1,16 +1,21 @@
 use std::sync::Arc;
 
 use arrow_schema::{Schema as ArrowSchema, SchemaRef};
+use lancedb::index::scalar::FullTextSearchQuery;
 use lancedb::query::{ExecutableQuery, QueryBase, Select};
 use lancedb::table::{ColumnKind, TableDefinition};
 
-use crate::convert::{arrow_to_schema, collect_json_rows, rows_to_record_batch};
+use crate::convert::{
+    arrow_to_schema, collect_json_rows, record_batch_to_json_rows, rows_to_record_batch,
+};
 use crate::embedding::EmbeddingRegistry;
 use crate::error::{Error, LanceDbBindingError};
 use crate::index::Index;
+use crate::reranker::without_hybrid_internal_columns;
 use crate::types::{
-    AddOptions, AddResult, ColumnUpdate, CreateIndexOptions, DeleteResult, IndexInfo,
-    QueryOptions, SchemaField, UpdateOptions, UpdateResult, VectorQueryOptions,
+    AddOptions, AddResult, ColumnUpdate, CreateIndexOptions, DeleteResult, FullTextSearchOptions,
+    HybridQueryOptions, IndexInfo, QueryOptions, SchemaField, UpdateOptions, UpdateResult,
+    VectorQueryOptions,
 };
 use crate::validation::{validate_columns, validate_rows, validate_vector};
 
@@ -38,6 +43,23 @@ fn physical_schema(schema: SchemaRef) -> lancedb::Result<SchemaRef> {
         .map(|(field, _)| field.clone())
         .collect::<Vec<_>>();
     Ok(Arc::new(ArrowSchema::new(physical_fields)))
+}
+
+/// Builds a full-text query for `query`, restricted to `columns` when given.
+fn fts_query(query: String, columns: Option<Vec<String>>) -> Result<FullTextSearchQuery, Error> {
+    if query.trim().is_empty() {
+        return Err(LanceDbBindingError::EmptyFtsQuery.into());
+    }
+    let fts = FullTextSearchQuery::new(query);
+    match columns {
+        Some(columns) => {
+            validate_columns(&columns)?;
+            fts.with_columns(&columns).map_err(|e| Error::Invalid {
+                message: e.to_string(),
+            })
+        }
+        None => Ok(fts),
+    }
 }
 
 /// A handle to a LanceDB table.
@@ -283,6 +305,95 @@ impl Table {
         }
         let stream = query.execute().await?;
         collect_json_rows(stream).await
+    }
+
+    /// Runs a BM25 full-text search for `query` over every column with an FTS index (see
+    /// [`crate::Index::Fts`]), returning the top 10 matches. Each row carries a `_score`
+    /// column.
+    pub async fn full_text_search(&self, query: String) -> Result<Vec<String>, Error> {
+        self.full_text_search_with_options(query, FullTextSearchOptions::default())
+            .await
+    }
+
+    /// Runs a BM25 full-text search for `query` with custom options (searched columns, filter,
+    /// projection, limit).
+    pub async fn full_text_search_with_options(
+        &self,
+        query: String,
+        options: FullTextSearchOptions,
+    ) -> Result<Vec<String>, Error> {
+        let mut builder = self
+            .inner
+            .query()
+            .full_text_search(fts_query(query, options.columns)?);
+        if let Some(filter) = options.filter {
+            builder = builder.only_if(filter);
+        }
+        if let Some(columns) = options.select_columns {
+            validate_columns(&columns)?;
+            builder = builder.select(Select::columns(&columns));
+        }
+        if let Some(limit) = options.limit {
+            builder = builder.limit(limit as usize);
+        }
+        let stream = builder.execute().await?;
+        collect_json_rows(stream).await
+    }
+
+    /// Runs a hybrid search: a vector search against `vector` and a full-text search for
+    /// `query`, whose results are combined by `options.reranker` (Reciprocal Rank Fusion by
+    /// default). Requires an FTS index (see [`crate::Index::Fts`]).
+    ///
+    /// Rows are returned best-first, each carrying a `_relevance_score` column; the
+    /// sub-queries' own `_distance`/`_score` columns are dropped, since after merging they no
+    /// longer mean the same thing on every row.
+    pub async fn hybrid_search(
+        &self,
+        query: String,
+        vector: Vec<f32>,
+        options: HybridQueryOptions,
+    ) -> Result<Vec<String>, Error> {
+        validate_vector(&vector)?;
+        let mut builder = self
+            .inner
+            .vector_search(vector)?
+            .full_text_search(fts_query(query, options.fts_columns)?);
+        if let Some(reranker) = options.reranker {
+            builder = builder.rerank(reranker.inner());
+        }
+        if let Some(normalize) = options.normalize {
+            builder = builder.norm(normalize.into());
+        }
+        if let Some(column) = options.column {
+            builder = builder.column(&column);
+        }
+        if let Some(nprobes) = options.nprobes {
+            builder = builder.nprobes(nprobes as usize);
+        }
+        if let Some(refine_factor) = options.refine_factor {
+            builder = builder.refine_factor(refine_factor);
+        }
+        if let Some(distance_type) = options.distance_type {
+            builder = builder.distance_type(distance_type.into());
+        }
+        if let Some(filter) = options.filter {
+            builder = builder.only_if(filter);
+        }
+        if let Some(columns) = options.select_columns {
+            validate_columns(&columns)?;
+            builder = builder.select(Select::columns(&columns));
+        }
+        if let Some(limit) = options.limit {
+            builder = builder.limit(limit as usize);
+        }
+
+        use futures::TryStreamExt;
+        let batches: Vec<_> = builder.execute().await?.try_collect().await?;
+        let mut rows = Vec::new();
+        for batch in &batches {
+            rows.extend(record_batch_to_json_rows(&without_hybrid_internal_columns(batch)?)?);
+        }
+        Ok(rows)
     }
 
     /// Returns the table's current version number.

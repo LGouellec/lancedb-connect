@@ -1,0 +1,11 @@
+{
+  "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
+  "tasks.max": "1",
+  "topics": "items",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "lancedb.uri": "/data/lancedb",
+  "lancedb.vector.field": "vector",
+  "lancedb.batch.size": "100"
+}

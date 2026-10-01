@@ -1,0 +1,11 @@
+# Build context for kafka-connect-lancedb-sink/docker/Dockerfile, which uses the repository root.
+# Keeps the multi-GB host build outputs, and the macOS-only native library in them, out of the
+# context. Kept at the root rather than as a per-Dockerfile ignore file so Podman honors it too.
+**/target
+**/build
+**/.gradle
+**/bin
+**/obj
+.git
+bindings/dotnet
+kafka-connect-lancedb-sink/docker/lancedb-data
