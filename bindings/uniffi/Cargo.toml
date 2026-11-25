@@ -27,7 +27,7 @@ async-trait = "0.1"
 aws-config = "1"
 aws-sdk-bedrockruntime = "1"
 futures = "0.3"
-lancedb = { version = "0.39.0", features = ["bedrock", "openai", "remote", "sentence-transformers"] }
+lancedb = { version = "0.41.0", features = ["bedrock", "openai", "remote", "sentence-transformers"] }
 # Cohere/Gemini/IBM watsonx have no Rust implementation in the `lancedb` crate (unlike
 # openai/bedrock/sentence-transformers above) -- these are called directly from
 # embedding_providers.rs. Already a transitive dependency via `lancedb`'s own `openai`/`remote`
@@ -35,7 +35,7 @@ lancedb = { version = "0.39.0", features = ["bedrock", "openai", "remote", "sent
 reqwest = { version = "0.12", features = ["json"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1.23", features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { version = "1.23", features = ["macros", "rt-multi-thread", "sync", "time"] }
 uniffi = { version = "0.31", features = ["tokio"] }
 
 [dev-dependencies]

@@ -58,6 +58,21 @@ dependencies {
     testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.2"
 }
 
+// Directory holding the host's native library for the test JVM: the cargo debug output by
+// default, or -Plancedb.native.prebuiltDir's <jna-prefix> subdirectory when the included
+// ../bindings/java build is given prebuilt libraries (as CI does) instead of running cargo.
+def testNativeLibraryDir = {
+    def prebuiltDir = (findProperty("lancedb.native.prebuiltDir") ?: "").toString().trim()
+    if (prebuiltDir.isEmpty()) {
+        return new File(repoRoot, "target/debug")
+    }
+    def os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
+    def arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT)
+    def osPrefix = os.contains("win") ? "win32" : (os.contains("mac") || os.contains("darwin")) ? "darwin" : "linux"
+    def archPrefix = arch in ["amd64", "x86_64", "x64"] ? "x86-64" : arch in ["aarch64", "arm64"] ? "aarch64" : arch
+    return new File(new File(prebuiltDir).absoluteFile, "${osPrefix}-${archPrefix}")
+}
+
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
     // LanceDbSinkTaskIntegrationTest drives the real lancedb-uniffi classes, which load the
@@ -65,7 +80,7 @@ tasks.withType(Test).configureEach {
     // already builds that native library (via :lancedb-uniffi's own task graph) before this
     // project's test classpath is resolved, so it is present here by the time tests run.
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djna.nosys=true")
-    systemProperty("java.library.path", new File(repoRoot, "target/debug").absolutePath)
+    systemProperty("java.library.path", testNativeLibraryDir().absolutePath)
     // Opt-in flag for LanceDbSinkTaskIntegrationTest's sentence-transformers case, which
     // downloads a real model from HuggingFace: -DlancedbTestSentenceTransformers=true.
     // Forwarded explicitly because Gradle does not pass -D system properties from its own JVM

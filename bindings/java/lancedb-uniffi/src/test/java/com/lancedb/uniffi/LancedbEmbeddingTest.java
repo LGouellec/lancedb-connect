@@ -62,7 +62,7 @@ final class LancedbEmbeddingTest {
                 assertTrue(embeddingField.dataType() instanceof DataType.Vector);
                 assertEquals(2, ((DataType.Vector) embeddingField.dataType()).dimension());
 
-                List<String> queried = await(table.queryWithOptions(new QueryOptions("id = 1", null, null)));
+                List<String> queried = await(table.queryWithOptions(new QueryOptions("id = 1", null, null, null)));
                 assertEquals(1, queried.size());
                 assertTrue(queried.get(0).contains("\"text_embedding\":[2.0,104.0]"), queried.get(0));
             }

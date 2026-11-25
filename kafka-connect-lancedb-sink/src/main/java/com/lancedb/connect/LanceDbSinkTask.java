@@ -11,11 +11,15 @@ import com.lancedb.uniffi.Error;
 import com.lancedb.uniffi.GeminiEmbeddingConfig;
 import com.lancedb.uniffi.IbmWatsonxEmbeddingConfig;
 import com.lancedb.uniffi.Lancedb;
+import com.lancedb.uniffi.MergeInsertOptions;
 import com.lancedb.uniffi.OpenAiEmbeddingConfig;
+import com.lancedb.uniffi.RteSharding;
+import com.lancedb.uniffi.RteWriteSpec;
 import com.lancedb.uniffi.SchemaField;
 import com.lancedb.uniffi.SentenceTransformersConfig;
 import com.lancedb.uniffi.Table;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.kafka.connect.errors.ConnectException;
 import org.apache.kafka.connect.errors.RetriableException;
 import org.apache.kafka.connect.sink.SinkRecord;
@@ -26,12 +30,17 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -46,13 +55,46 @@ import java.util.concurrent.TimeoutException;
  * delivery: {@link #put} blocks on each LanceDB write and only returns once every batch in the
  * call has been committed, so Connect only advances offsets past records that were durably
  * written; a task restart after a partial failure may re-append already-written rows.
+ *
+ * <p>When {@link LanceDbSinkConnectorConfig#RTE_ENABLED_CONFIG} is true, records are instead
+ * upserted with {@code Table.mergeInsert} through LanceDB's real-time engine (RTE, the MemWAL LSM
+ * write path). Each table is first given the configured unenforced primary key and RTE write spec
+ * if it has none yet; rows are then grouped per shard of the table's installed spec (see
+ * {@link RteShardRouter}), since one {@code mergeInsert} call must target a single shard, and a
+ * table handle can only keep one shard writer open at a time -- it is closed (flushing it) before
+ * switching shards. Upserts keyed on the primary key make redelivered records idempotent.
  */
 public class LanceDbSinkTask extends SinkTask {
     private static final Logger log = LoggerFactory.getLogger(LanceDbSinkTask.class);
 
     private LanceDbSinkConnectorConfig config;
+    private TableSchemaEvolver schemaEvolver;
     private Connection connection;
     private final Map<String, Table> tablesByName = new HashMap<>();
+    /** Per-table shard routing, only populated when the RTE write path is enabled. */
+    private final Map<String, RteShardRouter> rteRoutersByName = new HashMap<>();
+    /**
+     * Shard key each table handle's cached MemWAL writer is open on. A handle writes to one shard
+     * at a time, so its writer must be closed before it can write to another.
+     */
+    private final Map<String, Object> rteOpenShardByName = new HashMap<>();
+    /**
+     * RTE tables written to since their last connector-driven flush (see
+     * {@link LanceDbSinkConnectorConfig#RTE_FLUSH_INTERVAL_MS_CONFIG}), in first-write order.
+     */
+    private final Set<String> rteTablesToFlush = new LinkedHashSet<>();
+    /**
+     * Runs the periodic RTE flush, when {@link LanceDbSinkConnectorConfig#getRteFlushIntervalMs()}
+     * is positive. A timer rather than a check in {@link #put}: Kafka Connect only calls an idle
+     * task's {@code put} once per {@code offset.flush.interval.ms} (60 s by default), which would
+     * stretch the interval whenever no records arrive.
+     */
+    private ScheduledExecutorService rteFlushScheduler;
+    /**
+     * Guards the table handles and the maps above: {@link #put} and {@link #stop} run on the
+     * worker's task thread, the periodic RTE flush on {@link #rteFlushScheduler}'s thread.
+     */
+    private final Object lock = new Object();
 
     @Override
     public String version() {
@@ -62,6 +104,7 @@ public class LanceDbSinkTask extends SinkTask {
     @Override
     public void start(Map<String, String> props) {
         config = new LanceDbSinkConnectorConfig(props);
+        schemaEvolver = new TableSchemaEvolver(config, this::awaitOperation);
         try {
             connection = await(openConnection(), config.getConnectTimeoutMs());
         } catch (Exception e) {
@@ -69,6 +112,29 @@ public class LanceDbSinkTask extends SinkTask {
         }
         log.info("Connected to LanceDB at '{}'", config.getUri());
         registerEmbeddingProviderIfConfigured();
+        startRteFlushScheduler();
+    }
+
+    private void startRteFlushScheduler() {
+        long intervalMs = config.getRteFlushIntervalMs();
+        if (!config.isRteEnabled() || intervalMs <= 0) {
+            return; // LanceDB decides when to flush.
+        }
+        rteFlushScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "lancedb-rte-flush");
+            thread.setDaemon(true);
+            return thread;
+        });
+        // Fixed delay, so a slow flush never queues up back-to-back runs.
+        rteFlushScheduler.scheduleWithFixedDelay(() -> {
+            try {
+                flushPendingRte();
+            } catch (Throwable t) {
+                // An exception escaping here would cancel every later run.
+                log.error("Unexpected error in the periodic RTE flush", t);
+            }
+        }, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+        log.info("Flushing RTE tables every {} ms", intervalMs);
     }
 
     /**
@@ -165,13 +231,14 @@ public class LanceDbSinkTask extends SinkTask {
     private CompletableFuture<Connection> openConnection() {
         String apiKey = config.getApiKey();
         String region = config.getRegion();
-        if (apiKey == null && region == null) {
+        String hostOverride = config.getHostOverride();
+        if (apiKey == null && region == null && hostOverride == null) {
             return Lancedb.connect(config.getUri());
         }
         ConnectOptions options = new ConnectOptions(
                 apiKey,
                 region,
-                null, // hostOverride
+                hostOverride,
                 null, // sqlHostOverride
                 Map.of(), // storageOptions
                 Map.of(), // namespaceClientProperties
@@ -189,7 +256,12 @@ public class LanceDbSinkTask extends SinkTask {
         if (records.isEmpty()) {
             return;
         }
+        synchronized (lock) {
+            writeRecords(records);
+        }
+    }
 
+    private void writeRecords(Collection<SinkRecord> records) {
         Map<String, List<SinkRecord>> recordsByTable = new LinkedHashMap<>();
         for (SinkRecord record : records) {
             if (record.value() == null) {
@@ -207,17 +279,205 @@ public class LanceDbSinkTask extends SinkTask {
 
     private void writeToTable(String tableName, List<SinkRecord> records) {
         Table table = tableFor(tableName, records.get(0));
+        // Reconcile the table's columns with every record shape in the batch before writing it.
+        // This is a single equality check per record once a shape has been reconciled. Applying
+        // all alterations first gives the same rows as interleaving them with the writes (a row
+        // written before a drop loses that column either way), while keeping write batches whole.
+        if (schemaEvolver.isEnabled()) {
+            for (SinkRecord record : records) {
+                evolveSchema(tableName, table, record);
+            }
+        }
+        writeRows(tableName, table, records);
+    }
 
+    private void writeRows(String tableName, Table table, List<SinkRecord> records) {
+        if (config.isRteEnabled()) {
+            upsertThroughRte(tableName, table, records);
+        } else {
+            append(tableName, table, records);
+        }
+    }
+
+    /** Adds/drops columns of {@code table} so it matches {@code record}'s schema, if needed. */
+    private void evolveSchema(String tableName, Table table, SinkRecord record) {
+        if (!schemaEvolver.needsCheck(tableName, record)) {
+            return;
+        }
+        TableSchemaEvolver.Plan plan = schemaEvolver.plan(tableName, table, record, protectedColumns(tableName));
+        if (plan.altersTable() && rteRoutersByName.containsKey(tableName)) {
+            // Flush the open MemWAL shard writer first, so no buffered rows of the old schema
+            // straddle the change; it reopens lazily on the next write.
+            awaitOperation(table.closeRteWriters(), "close the RTE shard writer of LanceDB table '" + tableName + "'");
+            rteOpenShardByName.remove(tableName);
+        }
+        schemaEvolver.apply(tableName, table, record, plan);
+    }
+
+    /** Columns schema evolution must never drop from {@code tableName}. */
+    private Set<String> protectedColumns(String tableName) {
+        Set<String> columns = new java.util.HashSet<>();
+        if (config.getEmbeddingProvider() == LanceDbSinkConnectorConfig.EmbeddingProvider.NONE) {
+            columns.add(config.getVectorField());
+        } else {
+            columns.add(config.getEmbeddingSourceField());
+            String dest = config.getEmbeddingDestField();
+            columns.add(dest != null ? dest : config.getEmbeddingSourceField() + "_embedding");
+        }
+        if (config.isRteEnabled()) {
+            columns.add(config.getRtePrimaryKey());
+            RteShardRouter router = rteRoutersByName.get(tableName);
+            if (router != null && router.column() != null) {
+                columns.add(router.column());
+            }
+        }
+        return columns;
+    }
+
+    /**
+     * Awaits one LanceDB operation, rethrowing a failure as a {@link RetriableException} or
+     * {@link ConnectException} naming {@code what} was attempted.
+     */
+    private <T> T awaitOperation(CompletableFuture<T> future, String what) {
+        try {
+            return await(future, config.getRequestTimeoutMs());
+        } catch (Exception e) {
+            Throwable cause = unwrap(e);
+            String message = "Failed to " + what;
+            if (isRetriable(cause)) {
+                throw new RetriableException(message, cause);
+            }
+            throw new ConnectException(message, cause);
+        }
+    }
+
+    /** The classic write path: appends every row with {@code Table.add}. */
+    private void append(String tableName, Table table, List<SinkRecord> records) {
         List<String> rows = new ArrayList<>(records.size());
         for (SinkRecord record : records) {
             rows.add(RecordConverter.toJsonRow(record));
         }
+        writeInBatches(tableName, rows, batch -> table.add(batch));
+    }
 
+    /**
+     * The RTE write path: upserts rows with {@code Table.mergeInsert}, one call per shard (and per
+     * {@link LanceDbSinkConnectorConfig#BATCH_SIZE_CONFIG} rows within a shard). Rows keep their
+     * relative order within a shard, so a later record for a key wins over an earlier one.
+     */
+    private void upsertThroughRte(String tableName, Table table, List<SinkRecord> records) {
+        RteShardRouter router = rteRoutersByName.get(tableName);
+        Map<Object, List<String>> rowsByShard = new LinkedHashMap<>();
+        for (SinkRecord record : records) {
+            JsonNode row = RecordConverter.toJsonObject(record);
+            rowsByShard.computeIfAbsent(router.shardKey(row), key -> new ArrayList<>()).add(row.toString());
+        }
+        // Start with the shard whose writer is already open, to save one writer switch.
+        Object openShard = rteOpenShardByName.get(tableName);
+        List<Map.Entry<Object, List<String>>> shards = new ArrayList<>(rowsByShard.entrySet());
+        shards.sort((a, b) -> Boolean.compare(!a.getKey().equals(openShard), !b.getKey().equals(openShard)));
+
+        MergeInsertOptions options = rteUpsertOptions();
+        for (Map.Entry<Object, List<String>> shard : shards) {
+            switchRteShard(tableName, table, shard.getKey());
+            writeInBatches(tableName, shard.getValue(), batch -> table.mergeInsert(batch, options));
+        }
+        rteTablesToFlush.add(tableName);
+    }
+
+    /**
+     * Flushes every RTE table written to since its last flush; tables whose flush failed stay
+     * pending for the next run. Called every
+     * {@link LanceDbSinkConnectorConfig#getRteFlushIntervalMs()} by {@link #rteFlushScheduler}.
+     */
+    void flushPendingRte() {
+        synchronized (lock) {
+            Iterator<String> pending = rteTablesToFlush.iterator();
+            while (pending.hasNext()) {
+                String tableName = pending.next();
+                if (flushRte(tableName, tablesByName.get(tableName))) {
+                    pending.remove();
+                }
+            }
+        }
+    }
+
+    /**
+     * Flushes one RTE table: {@code flush_rte} on LanceDB Cloud/Enterprise, which seals its
+     * memtables into L0; elsewhere, where {@code flush_rte} is not supported, draining and
+     * closing this task's shard writer, which reopens lazily on the next write. A failure is only
+     * logged and the table is retried on the next interval: its rows are already durable in the
+     * write-ahead log, so a missed flush delays their visibility but loses nothing.
+     *
+     * @return whether the flush succeeded
+     */
+    private boolean flushRte(String tableName, Table table) {
+        if (table == null) {
+            return true;
+        }
+        try {
+            if (config.isRemote()) {
+                await(table.flushRte(), config.getRequestTimeoutMs());
+            } else {
+                await(table.closeRteWriters(), config.getRequestTimeoutMs());
+                rteOpenShardByName.remove(tableName);
+            }
+            log.debug("Flushed RTE of LanceDB table '{}'", tableName);
+            return true;
+        } catch (Exception e) {
+            log.warn("Failed to flush RTE of LanceDB table '{}'; retrying in {} ms",
+                    tableName, config.getRteFlushIntervalMs(), unwrap(e));
+            return false;
+        }
+    }
+
+    private void switchRteShard(String tableName, Table table, Object shardKey) {
+        if (!rteOpenShardByName.containsKey(tableName) || shardKey.equals(rteOpenShardByName.get(tableName))) {
+            rteOpenShardByName.put(tableName, shardKey);
+            return;
+        }
+        try {
+            await(table.closeRteWriters(), config.getRequestTimeoutMs());
+        } catch (Exception e) {
+            Throwable cause = unwrap(e);
+            String message = "Failed to close the RTE shard writer of LanceDB table '" + tableName + "'";
+            if (isRetriable(cause)) {
+                throw new RetriableException(message, cause);
+            }
+            throw new ConnectException(message, cause);
+        }
+        rteOpenShardByName.put(tableName, shardKey);
+    }
+
+    /**
+     * An upsert on the table's unenforced primary key (an empty {@code on} defaults to it), forced
+     * through the MemWAL ({@code useRte = true} errors rather than silently falling back to the
+     * standard merge path if the table has no RTE write spec).
+     */
+    private MergeInsertOptions rteUpsertOptions() {
+        return new MergeInsertOptions(
+                List.of(), // on: the table's unenforced primary key
+                true, // whenMatchedUpdateAll
+                null, // whenMatchedUpdateAllFilter
+                true, // whenNotMatchedInsertAll
+                false, // whenNotMatchedBySourceDelete
+                null, // whenNotMatchedBySourceDeleteFilter
+                null, // useIndex
+                true, // useRte
+                null, // validateSingleShard: keep the default (check every row)
+                config.getRequestTimeoutMs());
+    }
+
+    private interface BatchWrite {
+        CompletableFuture<?> write(List<String> batch);
+    }
+
+    private void writeInBatches(String tableName, List<String> rows, BatchWrite write) {
         int batchSize = config.getBatchSize();
         for (int start = 0; start < rows.size(); start += batchSize) {
             List<String> batch = rows.subList(start, Math.min(start + batchSize, rows.size()));
             try {
-                await(table.add(batch), config.getRequestTimeoutMs());
+                await(write.write(batch), config.getRequestTimeoutMs());
             } catch (Exception e) {
                 Throwable cause = unwrap(e);
                 String message = "Failed to write " + batch.size() + " row(s) to LanceDB table '"
@@ -236,8 +496,117 @@ public class LanceDbSinkTask extends SinkTask {
             return existing;
         }
         Table table = openOrCreateTable(tableName, sampleRecord);
+        if (config.isRteEnabled()) {
+            try {
+                rteRoutersByName.put(tableName, prepareRte(tableName, table));
+            } catch (RuntimeException e) {
+                closeQuietly(table);
+                throw e;
+            }
+        }
         tablesByName.put(tableName, table);
         return table;
+    }
+
+    /**
+     * Makes sure {@code table} has an RTE write spec -- installing the configured unenforced
+     * primary key and spec if it has none -- and returns a router for the spec actually installed
+     * (which, for a table that already had one, may differ from the configured one).
+     */
+    private RteShardRouter prepareRte(String tableName, Table table) {
+        long timeout = config.getRequestTimeoutMs();
+        RteWriteSpec spec;
+        try {
+            spec = await(table.getRteSpec(), timeout);
+        } catch (Exception e) {
+            throw new ConnectException("Failed to read the RTE write spec of LanceDB table '" + tableName + "'", unwrap(e));
+        }
+
+        if (spec == null) {
+            spec = installRte(tableName, table);
+        } else {
+            log.info("LanceDB table '{}' already has an RTE write spec, routing writes by it: {}", tableName, describe(spec));
+        }
+
+        List<SchemaField> schema = null;
+        if (spec.sharding() instanceof RteSharding.Bucket) {
+            try {
+                schema = await(table.schema(), timeout);
+            } catch (Exception e) {
+                log.warn(
+                        "Could not read the schema of LanceDB table '{}'; bucket-sharded writes will be "
+                                + "grouped by sharding column value instead of by bucket",
+                        tableName,
+                        unwrap(e));
+            }
+        }
+        return RteShardRouter.forSpec(spec.sharding(), schema);
+    }
+
+    private RteWriteSpec installRte(String tableName, Table table) {
+        long timeout = config.getRequestTimeoutMs();
+        List<String> primaryKey = List.of(config.getRtePrimaryKey());
+        RteWriteSpec configured = configuredRteSpec();
+
+        Exception primaryKeyFailure = null;
+        try {
+            await(table.setUnenforcedPrimaryKey(primaryKey), timeout);
+        } catch (Exception e) {
+            // Possibly already set (e.g. by another task racing on the same table, or by the
+            // table's owner): enabling the RTE below fails with a clear error if it truly is not.
+            primaryKeyFailure = e;
+            log.debug("Setting the unenforced primary key {} on LanceDB table '{}' failed", primaryKey, tableName, unwrap(e));
+        }
+
+        try {
+            await(table.enableRte(configured), timeout);
+            log.info(
+                    "Enabled RTE on LanceDB table '{}' with primary key {} and write spec {}",
+                    tableName,
+                    primaryKey,
+                    describe(configured));
+            return configured;
+        } catch (Exception e) {
+            // Another task may have installed a spec concurrently; use it if so.
+            try {
+                RteWriteSpec installed = await(table.getRteSpec(), timeout);
+                if (installed != null) {
+                    log.info("LanceDB table '{}' got an RTE write spec concurrently, routing writes by it: {}", tableName, describe(installed));
+                    return installed;
+                }
+            } catch (Exception ignored) {
+                // Report the original failure below.
+            }
+            ConnectException failure = new ConnectException(
+                    "Failed to enable RTE on LanceDB table '" + tableName + "' (primary key " + primaryKey + ")",
+                    unwrap(e));
+            if (primaryKeyFailure != null) {
+                failure.addSuppressed(unwrap(primaryKeyFailure));
+            }
+            throw failure;
+        }
+    }
+
+    private RteWriteSpec configuredRteSpec() {
+        RteSharding sharding;
+        switch (config.getRteSharding()) {
+            case BUCKET:
+                sharding = new RteSharding.Bucket(config.getRteShardingColumn(), config.getRteShardingNumBuckets());
+                break;
+            case IDENTITY:
+                sharding = new RteSharding.Identity(config.getRteShardingColumn());
+                break;
+            case UNSHARDED:
+                sharding = new RteSharding.Unsharded();
+                break;
+            default:
+                throw new IllegalStateException("Unhandled RTE sharding: " + config.getRteSharding());
+        }
+        return new RteWriteSpec(sharding, config.getRteMaintainedIndexes(), Map.of());
+    }
+
+    private static String describe(RteWriteSpec spec) {
+        return "sharding=" + spec.sharding() + " maintainedIndexes=" + spec.maintainedIndexes();
     }
 
     private Table openOrCreateTable(String tableName, SinkRecord sampleRecord) {
@@ -261,12 +630,14 @@ public class LanceDbSinkTask extends SinkTask {
             if (provider == LanceDbSinkConnectorConfig.EmbeddingProvider.NONE) {
                 List<SchemaField> schema = toSchemaFields(
                         RecordConverter.inferSchema(
-                                sampleRecord, config.getVectorField(), config.getVectorDimension()));
+                                sampleRecord, config.getVectorField(), config.getVectorDimension()),
+                        nonNullableColumns());
                 log.info("Auto-creating LanceDB table '{}' with schema {}", tableName, schema);
                 return await(connection.createEmptyTable(tableName, schema), config.getRequestTimeoutMs());
             }
 
-            List<SchemaField> schema = toSchemaFields(RecordConverter.inferScalarSchema(sampleRecord));
+            List<SchemaField> schema =
+                    toSchemaFields(RecordConverter.inferScalarSchema(sampleRecord), nonNullableColumns());
             EmbeddingColumn embeddingColumn = new EmbeddingColumn(
                     config.getEmbeddingSourceField(), config.getEmbeddingDestField(), config.getEmbeddingName());
             log.info(
@@ -284,46 +655,86 @@ public class LanceDbSinkTask extends SinkTask {
         }
     }
 
-    private static List<SchemaField> toSchemaFields(List<RecordConverter.InferredField> inferred) {
+    /** Primary key columns are created non-nullable on the RTE path; nothing is otherwise. */
+    private Set<String> nonNullableColumns() {
+        return config.isRteEnabled() ? Set.of(config.getRtePrimaryKey()) : Set.of();
+    }
+
+    private static List<SchemaField> toSchemaFields(
+            List<RecordConverter.InferredField> inferred, Set<String> nonNullableColumns) {
         List<SchemaField> fields = new ArrayList<>(inferred.size());
         for (RecordConverter.InferredField field : inferred) {
-            DataType dataType;
-            switch (field.kind) {
-                case BOOLEAN:
-                    dataType = new DataType.Boolean();
-                    break;
-                case INT32:
-                    dataType = new DataType.Int32();
-                    break;
-                case INT64:
-                    dataType = new DataType.Int64();
-                    break;
-                case FLOAT32:
-                    dataType = new DataType.Float32();
-                    break;
-                case FLOAT64:
-                    dataType = new DataType.Float64();
-                    break;
-                case UTF8:
-                    dataType = new DataType.Utf8();
-                    break;
-                case VECTOR:
-                    dataType = new DataType.Vector(field.vectorDimension);
-                    break;
-                default:
-                    throw new IllegalStateException("Unhandled inferred field kind: " + field.kind);
-            }
-            fields.add(new SchemaField(field.name, dataType, true));
+            fields.add(new SchemaField(field.name, toDataType(field), !nonNullableColumns.contains(field.name)));
         }
         return fields;
     }
 
+    static DataType toDataType(RecordConverter.InferredField field) {
+        switch (field.kind) {
+            case BOOLEAN:
+                return new DataType.Boolean();
+            case INT32:
+                return new DataType.Int32();
+            case INT64:
+                return new DataType.Int64();
+            case FLOAT32:
+                return new DataType.Float32();
+            case FLOAT64:
+                return new DataType.Float64();
+            case UTF8:
+                return new DataType.Utf8();
+            case VECTOR:
+                return new DataType.Vector(field.vectorDimension);
+            default:
+                throw new IllegalStateException("Unhandled inferred field kind: " + field.kind);
+        }
+    }
+
     @Override
     public void stop() {
-        for (Table table : tablesByName.values()) {
-            closeQuietly(table);
+        // Outside the lock: a flush in progress holds it until it completes.
+        stopRteFlushScheduler();
+        synchronized (lock) {
+            closeTablesAndConnection();
+        }
+    }
+
+    private void stopRteFlushScheduler() {
+        if (rteFlushScheduler == null) {
+            return;
+        }
+        rteFlushScheduler.shutdown();
+        try {
+            if (!rteFlushScheduler.awaitTermination(config.getRequestTimeoutMs(), TimeUnit.MILLISECONDS)) {
+                rteFlushScheduler.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            rteFlushScheduler.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        rteFlushScheduler = null;
+    }
+
+    /** Closing the RTE shard writers below also flushes whatever the timer had not yet. */
+    private void closeTablesAndConnection() {
+        for (Map.Entry<String, Table> entry : tablesByName.entrySet()) {
+            if (rteRoutersByName.containsKey(entry.getKey())) {
+                // Drain and close the cached MemWAL shard writers before dropping the handle.
+                try {
+                    await(entry.getValue().closeRteWriters(), config.getRequestTimeoutMs());
+                } catch (Exception e) {
+                    log.warn("Failed to close RTE writers of LanceDB table '{}'", entry.getKey(), unwrap(e));
+                }
+            }
+            closeQuietly(entry.getValue());
         }
         tablesByName.clear();
+        rteRoutersByName.clear();
+        rteOpenShardByName.clear();
+        rteTablesToFlush.clear();
+        if (schemaEvolver != null) {
+            schemaEvolver.clear();
+        }
         if (connection != null) {
             closeQuietly(connection);
             connection = null;

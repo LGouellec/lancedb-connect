@@ -339,6 +339,9 @@ impl From<ClientConfig> for lancedb::remote::ClientConfig {
             max_request_duration: config
                 .max_request_duration_millis
                 .map(std::time::Duration::from_millis),
+
+            // New in lancedb 0.41; not exposed by these bindings yet.
+            blob_request_concurrency: None,
         }
     }
 }
@@ -398,6 +401,11 @@ impl From<OAuthConfig> for lancedb::remote::OAuthConfig {
             scopes: config.scopes,
             flow: config.flow.into(),
             refresh_buffer_secs: config.refresh_buffer_secs,
+            // New in lancedb 0.41; not exposed by these bindings yet.
+            resource: None,
+            audience: None,
+            client_auth_method: None,
+            token_cache: None,
         }
     }
 }
@@ -411,6 +419,10 @@ pub struct QueryOptions {
     pub select_columns: Option<Vec<String>>,
     /// Maximum number of rows to return.
     pub limit: Option<u32>,
+    /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
+    /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
+    /// base table only.
+    pub use_rte: Option<bool>,
 }
 
 /// Options for [`crate::Table::vector_search_with_options`].
@@ -434,6 +446,10 @@ pub struct VectorQueryOptions {
     /// Distance metric to use. Defaults to the metric the index was built
     /// with, or L2 for an unindexed search.
     pub distance_type: Option<DistanceType>,
+    /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
+    /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
+    /// base table only.
+    pub use_rte: Option<bool>,
 }
 
 /// Options for [`crate::Table::full_text_search_with_options`].
@@ -447,6 +463,10 @@ pub struct FullTextSearchOptions {
     pub select_columns: Option<Vec<String>>,
     /// Maximum number of rows to return. Defaults to LanceDB's own default (10) when absent.
     pub limit: Option<u32>,
+    /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
+    /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
+    /// base table only.
+    pub use_rte: Option<bool>,
 }
 
 /// How [`crate::Table::hybrid_search`] normalizes each sub-query's scores before reranking.
@@ -498,4 +518,8 @@ pub struct HybridQueryOptions {
     /// Distance metric for the vector sub-query. Defaults to the metric the index was built
     /// with, or L2 for an unindexed search.
     pub distance_type: Option<DistanceType>,
+    /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
+    /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
+    /// base table only.
+    pub use_rte: Option<bool>,
 }

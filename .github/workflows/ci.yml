@@ -1,0 +1,246 @@
+# CI for the main branch: builds the lancedb-uniffi native library once, then runs the Java
+# binding, .NET binding and Kafka Connect sink test suites against it in parallel.
+#
+#   native        - cargo build --release -p lancedb-uniffi (linux-x86-64), plus the
+#                   uniffi-bindgen-java / uniffi-bindgen-cs generators, shared as artifacts.
+#   java          - bindings/java: ./gradlew test, with the prebuilt library (no cargo build).
+#   kafka-connect - kafka-connect-lancedb-sink: ./gradlew test bundlePlugin, same library.
+#   dotnet        - bindings/dotnet: checks the committed generated bindings
+#                   (UniffiLancedb.g.cs) match the Rust crate, then dotnet test.
+#
+# Tests that download a model or need cloud credentials are opt-in in each suite and stay
+# skipped here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Must match bindings/uniffi/Cargo.toml's uniffi version (see bindings/java/README.md and
+  # bindings/dotnet/README.md).
+  UNIFFI_BINDGEN_JAVA_TAG: "0.5.2"
+  UNIFFI_BINDGEN_CS_TAG: "v0.12.0+v0.32.0"
+  CSHARPIER_VERSION: "1.3.0"
+  JAVA_VERSION: "25"
+  DOTNET_VERSION: "10.0.x"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    name: Native library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # libprotobuf-dev provides the well-known types lance's protos import.
+      - name: Install protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lancedb-uniffi-release
+
+      - name: Build lancedb-uniffi (release)
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+        run: cargo build --release --locked -p lancedb-uniffi
+
+      - name: Cache binding generators
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: tools
+          key: uniffi-tools-${{ runner.os }}-java-${{ env.UNIFFI_BINDGEN_JAVA_TAG }}-cs-${{ env.UNIFFI_BINDGEN_CS_TAG }}
+
+      - name: Install binding generators
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --root tools uniffi-bindgen-java \
+            --git https://github.com/IronCoreLabs/uniffi-bindgen-java.git --tag "$UNIFFI_BINDGEN_JAVA_TAG"
+          cargo install --locked --root tools uniffi-bindgen-cs \
+            --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "$UNIFFI_BINDGEN_CS_TAG"
+
+      # <jna-prefix>/<file>: the layout -Plancedb.native.prebuiltDir expects.
+      - name: Stage artifacts
+        run: |
+          mkdir -p prebuilt/linux-x86-64
+          cp target/release/liblancedb_uniffi.so prebuilt/linux-x86-64/
+          strip --strip-debug prebuilt/linux-x86-64/liblancedb_uniffi.so
+          ls -lh prebuilt/linux-x86-64 tools/bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-x86-64
+          path: prebuilt
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uniffi-tools
+          path: tools/bin
+          if-no-files-found: error
+          retention-days: 7
+
+  java:
+    name: Java binding tests
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-x86-64
+          path: ${{ runner.temp }}/prebuilt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: uniffi-tools
+          path: ${{ runner.temp }}/tools
+
+      # Artifacts don't keep the executable bit.
+      - run: chmod +x "$RUNNER_TEMP"/tools/*
+
+      - name: Test
+        working-directory: bindings/java
+        run: >-
+          ./gradlew --no-daemon --console=plain test
+          -Plancedb.native.prebuiltDir="$RUNNER_TEMP/prebuilt"
+          -Plancedb.native.rids=linux-x86-64
+          -Plancedb.uniffi.bindgen="$RUNNER_TEMP/tools/uniffi-bindgen-java"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: java-test-reports
+          path: bindings/java/lancedb-uniffi/build/reports/tests
+          retention-days: 7
+
+  kafka-connect:
+    name: Kafka Connect sink tests
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-x86-64
+          path: ${{ runner.temp }}/prebuilt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: uniffi-tools
+          path: ${{ runner.temp }}/tools
+
+      - run: chmod +x "$RUNNER_TEMP"/tools/*
+
+      # bundlePlugin also checks the plugin.path directory still assembles.
+      - name: Test
+        working-directory: kafka-connect-lancedb-sink
+        run: >-
+          ./gradlew --no-daemon --console=plain test bundlePlugin
+          -Plancedb.native.prebuiltDir="$RUNNER_TEMP/prebuilt"
+          -Plancedb.native.rids=linux-x86-64
+          -Plancedb.uniffi.bindgen="$RUNNER_TEMP/tools/uniffi-bindgen-java"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: kafka-connect-test-reports
+          path: kafka-connect-lancedb-sink/build/reports/tests
+          retention-days: 7
+
+  dotnet:
+    name: .NET binding tests
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bindings/dotnet
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-x86-64
+          path: ${{ runner.temp }}/prebuilt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: uniffi-tools
+          path: ${{ runner.temp }}/tools
+
+      - run: chmod +x "$RUNNER_TEMP"/tools/*
+
+      # NativeLibraryLoader looks for runtimes/<rid>/native next to the assembly.
+      - name: Install native library
+        run: |
+          mkdir -p src/LanceDb/runtimes/linux-x64/native
+          cp "$RUNNER_TEMP/prebuilt/linux-x86-64/liblancedb_uniffi.so" src/LanceDb/runtimes/linux-x64/native/
+
+      # The C# bindings are committed rather than generated at build time, so a Rust API change
+      # without ./generate-binding.sh leaves them stale (compile errors or symbol mismatches).
+      - name: Check generated bindings are up to date
+        run: |
+          dotnet tool install --global csharpier --version "$CSHARPIER_VERSION"
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          out="$RUNNER_TEMP/csgen"
+          mkdir -p "$out"
+          "$RUNNER_TEMP/tools/uniffi-bindgen-cs" \
+            --library "$RUNNER_TEMP/prebuilt/linux-x86-64/liblancedb_uniffi.so" \
+            --out-dir "$out" --config ../uniffi/uniffi.toml
+          if ! diff -q src/LanceDb/Interop/UniffiLancedb.g.cs "$out/lancedb.cs"; then
+            echo "::error file=bindings/dotnet/src/LanceDb/Interop/UniffiLancedb.g.cs::Generated C# bindings are stale; run bindings/dotnet/generate-binding.sh and commit the result."
+            diff -u src/LanceDb/Interop/UniffiLancedb.g.cs "$out/lancedb.cs" | head -100
+            exit 1
+          fi
+
+      - name: Test
+        run: dotnet test src/LanceDbUnitTests --logger "trx;LogFileName=results.trx" --results-directory "$RUNNER_TEMP/dotnet-results"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dotnet-test-results
+          path: ${{ runner.temp }}/dotnet-results
+          retention-days: 7

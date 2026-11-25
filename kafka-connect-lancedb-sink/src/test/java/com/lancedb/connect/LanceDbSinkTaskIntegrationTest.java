@@ -2,12 +2,16 @@ package com.lancedb.connect;
 
 import com.lancedb.uniffi.Connection;
 import com.lancedb.uniffi.Lancedb;
+import com.lancedb.uniffi.QueryOptions;
+import com.lancedb.uniffi.RteSharding;
+import com.lancedb.uniffi.RteWriteSpec;
 import com.lancedb.uniffi.Table;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +19,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -179,6 +186,242 @@ class LanceDbSinkTaskIntegrationTest {
                 assertEquals(1, rows.size());
                 assertTrue(rows.get(0).contains("\"text_embedding\":["), rows.get(0));
             }
+        }
+    }
+
+    private static Map<String, String> rteProps(Path dbDir) {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.RTE_ENABLED_CONFIG, "true");
+        props.put(LanceDbSinkConnectorConfig.RTE_PRIMARY_KEY_CONFIG, "id");
+        return props;
+    }
+
+    /** Reads every row through the LSM tiers, so un-compacted RTE upserts are visible. */
+    private static List<String> lsmRows(Table table) throws Exception {
+        return await(table.queryWithOptions(new QueryOptions(null, null, null, null)));
+    }
+
+    /**
+     * Starts an RTE task with the given flush interval and upserts two rows. They stay in the
+     * task's open shard writer, so a separate reader (see {@link #countWithNewReader}) only sees
+     * them once the task flushes.
+     */
+    private static LanceDbSinkTask startTaskAndUpsertTwoRows(Path dbDir, String flushIntervalMs) {
+        Map<String, String> props = rteProps(dbDir);
+        props.put(LanceDbSinkConnectorConfig.RTE_FLUSH_INTERVAL_MS_CONFIG, flushIntervalMs);
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        task.put(List.of(
+                record("items", 0, Map.of("id", 1, "vector", List.of(1.0, 0.0))),
+                record("items", 1, Map.of("id", 2, "vector", List.of(0.0, 1.0)))));
+        return task;
+    }
+
+    private static int countWithNewReader(Path dbDir) throws Exception {
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            return lsmRows(table).size();
+        }
+    }
+
+    @Test
+    void rteFlushIntervalFlushesOnItsOwnWithoutFurtherPuts(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startTaskAndUpsertTwoRows(dbDir, "200");
+        try {
+            // No more put() calls: the task's own timer has to flush.
+            int seen = 0;
+            for (long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    seen < 2 && System.nanoTime() < deadline; ) {
+                Thread.sleep(100);
+                seen = countWithNewReader(dbDir);
+            }
+            assertEquals(2, seen);
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void rteFlushIntervalDoesNotFlushBeforeElapsed(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startTaskAndUpsertTwoRows(dbDir, "60000");
+        try {
+            Thread.sleep(500);
+            assertEquals(0, countWithNewReader(dbDir));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void rteFlushIntervalZeroLeavesFlushingToLanceDb(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startTaskAndUpsertTwoRows(dbDir, "0");
+        try {
+            Thread.sleep(500);
+            assertEquals(0, countWithNewReader(dbDir));
+        } finally {
+            task.stop();
+        }
+        // stop() drains the shard writer either way.
+        assertEquals(2, countWithNewReader(dbDir));
+    }
+
+    @Test
+    void flushPendingRteMakesRowsVisibleAndIsIdempotent(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startTaskAndUpsertTwoRows(dbDir, "60000");
+        try {
+            task.flushPendingRte();
+            assertEquals(2, countWithNewReader(dbDir));
+            task.flushPendingRte(); // nothing pending any more
+            assertEquals(2, countWithNewReader(dbDir));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void classicPathLeavesTablesWithoutRteSpec(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            task.put(List.of(
+                    record("items", 0, Map.of("id", 1, "vector", List.of(1.0, 0.0))),
+                    record("items", 1, Map.of("id", 1, "vector", List.of(0.0, 1.0)))));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertNull(await(table.getRteSpec()));
+            // add() appends: both rows with id 1 are kept.
+            assertEquals(2L, await(table.countRows()));
+        }
+    }
+
+    @Test
+    void rteUpsertsByPrimaryKeyAcrossPutCalls(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(rteProps(dbDir));
+        try {
+            task.put(List.of(
+                    record("items", 0, Map.of("id", 1, "title", "first", "vector", List.of(1.0, 0.0))),
+                    record("items", 1, Map.of("id", 2, "title", "second", "vector", List.of(0.0, 1.0)))));
+            // Redelivery/update of id 1, a new id 3, and two versions of id 2 in one call.
+            task.put(List.of(
+                    record("items", 2, Map.of("id", 1, "title", "first v2", "vector", List.of(1.0, 1.0))),
+                    record("items", 3, Map.of("id", 2, "title", "second v2", "vector", List.of(0.5, 0.5))),
+                    record("items", 4, Map.of("id", 2, "title", "second v3", "vector", List.of(0.5, 0.5))),
+                    record("items", 5, Map.of("id", 3, "title", "third", "vector", List.of(0.0, 0.0)))));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            RteWriteSpec spec = await(table.getRteSpec());
+            assertNotNull(spec);
+            assertInstanceOf(RteSharding.Unsharded.class, spec.sharding());
+
+            List<String> rows = lsmRows(table);
+            assertEquals(3, rows.size(), rows.toString());
+            assertTrue(rows.stream().anyMatch(r -> r.contains("\"first v2\"")), rows.toString());
+            assertTrue(rows.stream().anyMatch(r -> r.contains("\"second v3\"")), rows.toString());
+            assertTrue(rows.stream().anyMatch(r -> r.contains("\"third\"")), rows.toString());
+        }
+    }
+
+    @Test
+    void rteBucketShardingSplitsEachPutPerBucket(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = rteProps(dbDir);
+        props.put(LanceDbSinkConnectorConfig.RTE_SHARDING_CONFIG, "bucket");
+        props.put(LanceDbSinkConnectorConfig.RTE_SHARDING_NUM_BUCKETS_CONFIG, "4");
+
+        List<SinkRecord> records = new ArrayList<>();
+        for (int id = 0; id < 50; id++) {
+            records.add(record("items", id, Map.of("id", id, "vector", List.of((double) id, 1.0))));
+        }
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            // The MemWAL rejects a merge_insert whose rows span buckets, so this only succeeds if
+            // the connector groups rows exactly as Lance buckets them.
+            task.put(records);
+            task.put(records.subList(0, 10));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            RteWriteSpec spec = await(table.getRteSpec());
+            assertEquals(new RteSharding.Bucket("id", 4), spec.sharding());
+            assertEquals(50, lsmRows(table).size());
+        }
+    }
+
+    @Test
+    void rteIdentityShardingSplitsEachPutPerValue(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = rteProps(dbDir);
+        // The tenant is a deterministic function of the key ("<tenant>:<n>"), as identity
+        // sharding requires.
+        props.put(LanceDbSinkConnectorConfig.RTE_SHARDING_CONFIG, "identity");
+        props.put(LanceDbSinkConnectorConfig.RTE_SHARDING_COLUMN_CONFIG, "tenant");
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            task.put(List.of(
+                    record("items", 0, Map.of("tenant", "a", "id", "a:1", "vector", List.of(1.0, 0.0))),
+                    record("items", 1, Map.of("tenant", "b", "id", "b:1", "vector", List.of(0.0, 1.0))),
+                    record("items", 2, Map.of("tenant", "a", "id", "a:2", "vector", List.of(1.0, 1.0)))));
+            task.put(List.of(
+                    record("items", 3, Map.of("tenant", "b", "id", "b:1", "vector", List.of(0.5, 0.5)))));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertEquals(new RteSharding.Identity("tenant"), await(table.getRteSpec()).sharding());
+            assertEquals(3, lsmRows(table).size());
+        }
+    }
+
+    @Test
+    void rteRoutesByTheSpecAlreadyInstalledOnATable(@TempDir Path dbDir) throws Exception {
+        // Pre-create the table with its own bucket spec; the connector is configured unsharded.
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.createTable(
+                        "items",
+                        List.of(
+                                new com.lancedb.uniffi.SchemaField("id", new com.lancedb.uniffi.DataType.Int64(), false),
+                                new com.lancedb.uniffi.SchemaField("name", new com.lancedb.uniffi.DataType.Utf8(), true)),
+                        List.of("{\"id\": 100, \"name\": \"seed\"}")))) {
+            await(table.setUnenforcedPrimaryKey(List.of("id")));
+            await(table.enableRte(new RteWriteSpec(new RteSharding.Bucket("id", 8), List.of(), Map.of())));
+        }
+
+        List<SinkRecord> records = new ArrayList<>();
+        for (long id = 0; id < 30; id++) {
+            records.add(record("items", id, Map.of("id", id, "name", "n" + id)));
+        }
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(rteProps(dbDir));
+        try {
+            task.put(records);
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertEquals(new RteSharding.Bucket("id", 8), await(table.getRteSpec()).sharding());
+            assertEquals(31, lsmRows(table).size());
         }
     }
 }

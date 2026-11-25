@@ -1,0 +1,16 @@
+{
+  "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
+  "tasks.max": "1",
+  "topics": "items-rte",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "lancedb.uri": "/data/lancedb",
+  "lancedb.vector.field": "vector",
+  "lancedb.batch.size": "100",
+  "lancedb.schema.evolution": "add",
+  "lancedb.rte.enabled": "true",
+  "lancedb.rte.primary.key": "id",
+  "lancedb.rte.sharding": "unsharded",
+  "lancedb.rte.flush.interval.ms": "5000"
+}

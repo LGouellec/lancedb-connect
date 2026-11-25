@@ -122,5 +122,7 @@ fi
 
 deactivate
 
+docker compose down -v
+
 rm -rf ./.venv
 rm -rf lancedb-data

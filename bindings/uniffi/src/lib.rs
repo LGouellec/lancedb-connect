@@ -5,6 +5,7 @@ mod embedding;
 mod embedding_providers;
 mod error;
 mod index;
+mod rte;
 mod reranker;
 mod table;
 mod types;
@@ -20,6 +21,10 @@ pub use embedding_providers::{
 };
 pub use error::Error;
 pub use index::Index;
+pub use rte::{
+    merge_insert_upsert_options, RteTableShardStats, RteSsTableStats, RteMemtableStats,
+    RteSharding, RteStats, RteWriteSpec, MergeInsertOptions, MergeResult,
+};
 pub use reranker::{CohereRerankerConfig, CustomReranker, RerankCandidate, Reranker};
 pub use table::Table;
 pub use types::{

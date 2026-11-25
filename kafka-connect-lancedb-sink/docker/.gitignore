@@ -1,0 +1,4 @@
+# Secrets for connectors/lancedb-sink-enterprise.json, and local test outputs.
+.env
+lancedb-data/
+.venv/

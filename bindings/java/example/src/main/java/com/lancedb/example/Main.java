@@ -1,5 +1,6 @@
 package com.lancedb.example;
 
+import com.lancedb.uniffi.ConnectOptions;
 import com.lancedb.uniffi.Connection;
 import com.lancedb.uniffi.DataType;
 import com.lancedb.uniffi.Lancedb;
@@ -8,6 +9,7 @@ import com.lancedb.uniffi.Table;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +25,22 @@ public final class Main {
         return future.get(30, TimeUnit.SECONDS);
     }
 
+
     public static void main(String[] args) throws Exception {
+        try (Connection connection = await(Lancedb.connectWithOptions("db://default", 
+            new ConnectOptions(
+            "b583083048a24627a7a3e6544bab26c337e0980f5d02736bdf2ab34c6f7754af",
+            "us-east-1", 
+            "http://localhost:10024", 
+            null,new HashMap<>(),new HashMap<>(),false,null,null,null,null)))) {
+                List<String> tableNames = await(connection.tableNames());
+                for (String table : tableNames) {
+                        System.out.println(" Table : " + table);
+                }
+            }
+    }
+
+    public static void main2(String[] args) throws Exception {
         Path dbPath = Paths.get(System.getProperty("user.dir"), "lancedb-data");
         System.out.println("Opening local LanceDB at " + dbPath);
 
@@ -48,7 +65,7 @@ public final class Main {
                 }
 
                 System.out.println("Nearest to [0.1, 0.2, 0.3, 0.4]:");
-                List<String> nearest = await(table.vectorSearch(new float[] {0.1f, 0.2f, 0.3f, 0.4f}));
+                List<String> nearest = await(table.vectorSearch(new float[] { 0.1f, 0.2f, 0.3f, 0.4f }));
                 for (String row : nearest) {
                     System.out.println("  " + row);
                 }

@@ -199,6 +199,32 @@ using var custom = Reranker.Custom(new MyReranker());
 LanceDB only supports reranking hybrid search, so `VectorSearchAsync`/`FullTextSearchAsync` take no
 reranker.
 
+## MemWAL (Real-Time Engine)
+
+`MergeInsertAsync` upserts rows by key. Installing an RTE write spec routes those upserts through
+LanceDB's MemWAL (write-ahead log + in-memory memtable), and queries then see the fresh rows before
+they are compacted into the base table:
+
+```csharp
+using var table = await connection.OpenTableAsync("items");
+await table.SetUnenforcedPrimaryKeyAsync("id");
+await table.EnableRteAsync(new RteWriteSpec(new RteSharding.Bucket("id", 16)));
+
+// No columns = the primary key. Every row of one call must route to the same shard.
+var written = await table.MergeInsertAsync(new[] { """{"id": 7, "name": "fresh"}""" }, MergeInsertOptions.Upsert());
+
+// Reads go through the LSM tiers by default; UseRte: false reads only the base table.
+var rows = await table.QueryWithOptionsAsync(new QueryOptions(Filter: "id = 7"));
+
+// LanceDB Cloud/Enterprise only: drive and observe convergence into the base table.
+await table.CheckpointRteAsync(TimeSpan.FromMinutes(1));
+var stats = await table.GetRteStatsAsync();
+```
+
+Only the plain upsert shape is accepted on the MemWAL path (pass `UseRte: false` to
+`MergeInsertOptions` for filtered updates or by-source deletes). `FlushRteAsync`,
+`CompactRteAsync`, `CheckpointRteAsync` and `GetRteStatsAsync` throw on local tables.
+
 ## Status: verified against a real build
 
 This has been generated and exercised end-to-end in the environment this was drafted in:

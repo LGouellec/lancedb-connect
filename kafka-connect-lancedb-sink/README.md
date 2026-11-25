@@ -39,10 +39,18 @@ a finished production connector.
   pre-create the table or flatten the field with a transform.
 - Record values must be either a `Struct` (a structured Connect schema, e.g. from the Avro or
   Protobuf converters) or a `Map` (schemaless JSON, `JsonConverter` with `schemas.enable=false`).
+- Two write paths, selected by `lancedb.rte.enabled`:
+  - **`false` (default):** rows are appended with `Table.add()`.
+  - **`true`:** rows are upserted with `Table.mergeInsert()` through LanceDB's real-time engine
+    (RTE). See **Real-time engine (RTE) upserts** below.
 - `put()` blocks on each LanceDB write and only returns once every batch has been committed, so
-  Connect only advances offsets past durably-written records -- i.e. at-least-once delivery. A
-  task restart after a partial failure may re-append already-written rows.
+  Connect only advances offsets past durably-written records -- i.e. at-least-once delivery. On
+  the default path, a task restart after a partial failure may re-append already-written rows; on
+  the RTE path, redelivered records simply upsert the same key again.
 - Tombstones (null record values) are logged and skipped, not deleted from LanceDB.
+- An existing table's columns can follow the records' schema (`lancedb.schema.evolution`): new
+  fields become new columns, and with `add-drop` removed fields are dropped. See **Schema
+  evolution** below.
 
 ## Configuration
 
@@ -51,13 +59,22 @@ a finished production connector.
 | `lancedb.uri` | *required* | LanceDB database URI: a local path, an object-store URI (`s3://`, `gs://`, `az://`), or a LanceDB Cloud/Enterprise URI (`db://...`). |
 | `lancedb.api.key` | *(none)* | API key for LanceDB Cloud/Enterprise. |
 | `lancedb.region` | *(none)* | Region for LanceDB Cloud/Enterprise. |
+| `lancedb.host.override` | *(none)* | Endpoint of a self-hosted LanceDB Enterprise cluster (e.g. `https://lancedb.example.com`). Without it, a `db://` URI connects to LanceDB Cloud. |
 | `lancedb.table.name.format` | `${topic}` | Destination table name; `${topic}` is replaced with the record's topic. |
 | `lancedb.table.auto.create` | `true` | Auto-create a missing destination table, inferring its schema from the first record. |
 | `lancedb.vector.field` | `vector` | Name of the record field holding the embedding vector. |
 | `lancedb.vector.dimension` | *(inferred)* | Fixed vector dimension; only needed if a table is auto-created and the first record's vector could be null/empty. |
-| `lancedb.batch.size` | `1000` | Max rows per `Table.add()` call; each `put()` batch is chunked into groups of at most this size, per destination table. |
+| `lancedb.batch.size` | `1000` | Max rows per `Table.add()` (or, with RTE, `Table.mergeInsert()`) call; each `put()` batch is chunked into groups of at most this size, per destination table (and per shard with RTE). |
 | `lancedb.connect.timeout.ms` | `30000` | Timeout for opening the LanceDB connection; also bounds the async Bedrock provider registration (see below). |
 | `lancedb.request.timeout.ms` | `60000` | Timeout for a single LanceDB operation (open/create table, insert). |
+| `lancedb.schema.evolution` | `none` | `none`, `add`, or `add-drop`: whether existing tables gain columns for new record fields (and lose columns for removed ones). See **Schema evolution**. |
+| `lancedb.rte.enabled` | `false` | Upsert through LanceDB's real-time engine with `merge_insert` instead of appending with `add`. See **Real-time engine (RTE) upserts**. |
+| `lancedb.rte.primary.key` | *(none)* | Required when RTE is enabled. Single record field used as the table's unenforced primary key (upsert key). |
+| `lancedb.rte.sharding` | `unsharded` | `unsharded`, `bucket`, or `identity`: how the RTE write spec installed on a table shards rows. |
+| `lancedb.rte.sharding.column` | *(primary key)* | Column `bucket`/`identity` sharding routes on. |
+| `lancedb.rte.sharding.num.buckets` | *(none)* | Required for `bucket` sharding; in `[1, 1024]`. |
+| `lancedb.rte.flush.interval.ms` | `0` | How often each task flushes the RTE tables it has written to. `0` leaves flushing to LanceDB (the cluster on Cloud/Enterprise). See **Real-time engine (RTE) upserts**. |
+| `lancedb.rte.maintained.indexes` | *(all)* | Comma-separated index names the RTE keeps up to date in memory. Unset maintains every index the table has; an empty value maintains none. |
 | `lancedb.embedding.provider` | `none` | `none`, `openai`, `bedrock`, `sentence-transformers`, `cohere`, `gemini`, or `ibm-watsonx`. See **LanceDB-computed embeddings**. |
 | `lancedb.embedding.name` | `default` | Name the embedding function is registered under. |
 | `lancedb.embedding.source.field` | `text` | Text field to embed. Only used when `lancedb.embedding.provider` isn't `none`. |
@@ -143,6 +160,81 @@ Notes:
 - **`lancedb.vector.field`/`lancedb.vector.dimension` are ignored** whenever
   `lancedb.embedding.provider` isn't `none`.
 
+## Schema evolution
+
+By default (`lancedb.schema.evolution=none`) an existing table is never altered: record fields
+with no matching column are silently ignored, and columns with no matching field are written as
+null. To make the table follow the records instead:
+
+```properties
+lancedb.schema.evolution=add-drop
+```
+
+- **When:** on the first record for each table after a task starts, and again whenever a
+  record's shape changes -- its Connect schema, or for schemaless JSON its set of field names.
+  Records whose shape was already reconciled cost a single equality check.
+- **`add`:** each top-level field with no matching column is added as a nullable column (existing
+  rows read null). Types are inferred as for auto-create. A schemaless field that is null on the
+  record is retried on a later record; a field of an unsupported type (nested struct, bytes,
+  ...) is skipped with a warning.
+- **`add-drop`:** additionally drops every column whose field is gone from the record's schema,
+  together with its data. This only applies to records with a declared Connect schema (`Struct`,
+  e.g. Avro/Protobuf/JSON Schema); a schemaless JSON record missing a key is never taken as a
+  reason to drop a column. The vector column, the embedding source/destination columns and the
+  RTE primary key and sharding columns are never dropped.
+- **Type changes** of an existing field are logged, not applied: LanceDB can't change a column's
+  type in place.
+- When a batch mixes schema versions, all alterations are applied before the batch is written.
+  On the RTE path, the open shard writer is flushed and closed before the table is altered.
+- With several tasks, each one reconciles independently; alterations are idempotent in effect, but
+  a task can fail once on a column another task just added or dropped and then succeed on retry.
+
+## Real-time engine (RTE) upserts
+
+With `lancedb.rte.enabled=true` the connector writes through LanceDB's MemWAL (LSM) write path:
+rows are upserted on a primary key, are durable in a write-ahead log as soon as `put()` returns,
+and are visible to queries before being compacted into the base table.
+
+```properties
+lancedb.rte.enabled=true
+lancedb.rte.primary.key=id
+# Optional: spread writes over shards.
+lancedb.rte.sharding=bucket
+lancedb.rte.sharding.num.buckets=16
+# Optional: flush every 5 s instead of leaving it to LanceDB.
+lancedb.rte.flush.interval.ms=5000
+```
+
+- The first time a task writes to a table without an RTE write spec, it sets
+  `lancedb.rte.primary.key` as the table's unenforced primary key and installs a write spec built
+  from the `lancedb.rte.sharding*` and `lancedb.rte.maintained.indexes` settings. A table that
+  already has a spec keeps it (including its own primary key); the connector routes by the spec
+  actually installed.
+- Auto-created tables get a non-nullable primary key column.
+- Each `merge_insert` call must target a single shard, so every `put()` batch is grouped per shard
+  first (for `bucket` sharding, with the same Murmur3 hash Lance uses). A table handle keeps one
+  shard writer open at a time and closes it (flushing it) when switching shards, so `bucket` and
+  `identity` sharding cost one writer switch per shard touched by each `put()`. `unsharded` is
+  the cheapest option for a single task.
+- Not compatible with `lancedb.embedding.provider`: `merge_insert` doesn't compute embedding
+  columns, so records must carry their own vector.
+- Tombstones are still skipped: the RTE write path only supports upserts, not deletes.
+- **Flushing** (`lancedb.rte.flush.interval.ms`): with the default `0` the connector never
+  flushes and LanceDB decides when to: on LanceDB Cloud/Enterprise the cluster, otherwise the
+  MemWAL writer's own thresholds. With a positive interval, each task flushes every RTE table it
+  has written to since its last flush, at most once per interval, including while no records
+  arrive:
+  - On LanceDB Cloud/Enterprise (`db://` URIs) it calls `flush_rte`, which seals the table's
+    memtables into L0.
+  - Elsewhere `flush_rte` is not supported, so the task drains and closes its shard writer instead
+    (`close_rte_writers`; it reopens on the next write). Until then, rows are durable in the
+    write-ahead log but other processes don't see them.
+
+  A failed flush is logged and retried on the next interval rather than failing the task: the
+  rows are already durable in the write-ahead log, so nothing is lost.
+- Compaction into the base table (`compact_rte`/`checkpoint_rte`) is not driven by the
+  connector.
+
 ## Try it locally
 
 Build the connector and assemble a `plugin.path`-ready directory (connector jar plus every
@@ -190,12 +282,12 @@ HuggingFace): `./gradlew test -DlancedbTestSentenceTransformers=true`.
 ## Known limitations / next steps
 
 - **One vector field per table.** Multi-vector tables aren't handled.
-- **No upserts/deletes.** Records only ever get appended; a topic that emits updates or
-  tombstones for the same logical entity will accumulate duplicate rows rather than upsert them.
-  `lancedb::Table::merge_insert` isn't exposed by the underlying binding yet (see
-  `../bindings/uniffi/README.md`).
-- **All auto-created columns are nullable.** Schema inference doesn't carry over any
-  not-null constraint from the source schema.
+- **Upserts only with RTE, no deletes.** On the default path records only ever get appended; a
+  topic that emits updates for the same logical entity accumulates duplicate rows unless
+  `lancedb.rte.enabled=true`. Tombstones are skipped on both paths.
+- **Auto-created and evolved columns are nullable** (except the RTE primary key). Schema inference
+  doesn't carry over any not-null constraint from the source schema, and schema evolution
+  doesn't change column types or rename columns (a rename shows up as a drop plus an add).
 - **No dead-letter queue.** A record that fails to convert (unsupported type, mismatched schema
   against an already-created table, ...) fails the task; Connect's own
   `errors.tolerance`/DLQ SMT machinery is the way to handle that today, not something this

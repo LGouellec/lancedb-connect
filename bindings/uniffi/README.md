@@ -66,6 +66,25 @@ cargo test
 - **Indexing**: `create_index` / `create_index_with_options` for BTree, Bitmap, FTS, and the IVF-Flat/PQ/SQ
   and IVF-HNSW-PQ vector index families; `drop_index`, `list_indices`.
 - **Versioning**: `version`, `checkout`, `checkout_latest`.
+- **Schema evolution**: `add_columns(fields)` adds nullable columns filled with nulls for existing
+  rows; `drop_columns(columns)` removes columns and their data. Both return the commit version.
+- **Merge-insert and MemWAL / real-time engine (RTE)** (`src/rte.rs`): `Table::merge_insert(rows_json,
+  MergeInsertOptions)` covers matched-update (optionally filtered), not-matched-insert, and
+  not-matched-by-source-delete; `merge_insert_upsert_options(on)` builds the plain upsert. On top of it,
+  LanceDB's MemWAL LSM write path:
+  - `set_unenforced_primary_key` (the MemWAL dedups upserts by it), then `enable_rte` with an
+    `RteWriteSpec` -- `RteSharding::Bucket { column, num_buckets }` / `Identity { column }` /
+    `Unsharded`, the indexes the memtable maintains, and `ShardWriter` config defaults.
+    `get_rte_spec` / `disable_rte` read and remove it; `close_rte_writers` drains the
+    cached shard writers.
+  - Once a spec is set, upserts are LSM appends (only the upsert shape is accepted, and each call must
+    target a single shard; `MergeResult::num_rows` is the only populated count), and queries read
+    through the LSM tiers so un-compacted rows are visible. `use_rte` on `MergeInsertOptions` and on
+    every query option record forces (`true`) or bypasses (`false`) that routing.
+  - Remote (LanceDB Cloud/Enterprise RTE) tables only: `flush_rte`, `compact_rte`,
+    `checkpoint_rte(timeout_millis)` (flush + compact to convergence) and `get_rte_stats` (per-bucket
+    memtables, L0 generations, WAL positions). On a local table these return `Error::NotSupported`.
+  - `merge_insert` does not compute embedding columns (unlike `add`), so rows must supply them.
 - **Embeddings** (`src/embedding.rs`): an `EmbeddingRegistry` of named, foreign-implemented
   `EmbeddingFunction`s (a UniFFI `with_foreign` trait — the foreign side supplies the actual
   text-to-vector logic, e.g. calling an embedding model or API). Register one, then reference it by
@@ -130,7 +149,7 @@ cargo test
   representable yet.
 - Query results are collected into memory in one call rather than streamed; there's no `DbIterator`-style
   incremental cursor yet (unlike SlateDb's `scan`/`DbIterator`).
-- Merge-insert, table cloning/branching, blob columns, and the scalar index long-tail (R-tree, N-gram,
+- Table cloning/branching, blob columns, and the scalar index long-tail (R-tree, N-gram,
   bloom filter, label-list) aren't exposed. Nor is a custom `HeaderProvider` on `ClientConfig` (also a
   callback interface) or a shared `session` — see the note on `ConnectOptions` above.
 

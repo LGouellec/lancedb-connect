@@ -273,7 +273,7 @@ try (Reranker reranker = Reranker.linearCombination(0.7f)) { // or Reranker.rrf(
     List<String> rows = await(table.hybridSearch(
         "quick fox",
         new float[] {0.1f, 0.2f, 0.3f, 0.4f},
-        new HybridQueryOptions(reranker, null, null, null, null, 5, null, null, null, null)));
+        new HybridQueryOptions(reranker, null, null, null, null, 5, null, null, null, null, null)));
 }
 ```
 
@@ -297,6 +297,38 @@ try (Reranker reranker = Reranker.custom(mine)) { /* ... */ }
 ```
 
 LanceDB only supports reranking hybrid search, so `vectorSearch`/`fullTextSearch` take no reranker.
+
+## MemWAL (Real-Time Engine) Example
+
+`mergeInsert` upserts rows by key. Installing an RTE write spec routes those upserts through
+LanceDB's MemWAL (write-ahead log + in-memory memtable), and queries then read the fresh rows
+before they are compacted into the base table:
+
+```java
+try (Table table = connection.openTable("items").get()) {
+    table.setUnenforcedPrimaryKey(List.of("id")).get();
+    table.enableRte(new RteWriteSpec(
+            new RteSharding.Bucket("id", 16), // or new RteSharding.Identity(col) / new RteSharding.Unsharded()
+            null,                             // maintain every existing index
+            Map.of())).get();
+
+    // Empty `on` defaults to the primary key. Every row of one call must hit the same shard.
+    MergeResult written = table.mergeInsert(
+            List.of("{\"id\": 7, \"name\": \"fresh\"}"),
+            Lancedb.mergeInsertUpsertOptions(List.of())).get();
+
+    // Reads go through the LSM tiers by default; pass useRte=false to read only the base table.
+    List<String> rows = table.queryWithOptions(new QueryOptions("id = 7", null, null, null)).get();
+
+    // LanceDB Cloud/Enterprise only: drive and observe convergence into the base table.
+    table.checkpointRte(60_000L).get();
+    RteStats stats = table.getRteStats(false).get();
+}
+```
+
+Only the plain upsert shape is accepted on the MemWAL path (use `useRte=false` on
+`MergeInsertOptions` for filtered updates or by-source deletes). `flushRte`, `compactRte`,
+`checkpointRte` and `getRteStats` throw `Error.NotSupported` on local tables.
 
 ## Try It: `example` module
 

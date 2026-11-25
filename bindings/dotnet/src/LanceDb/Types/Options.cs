@@ -85,7 +85,7 @@ public sealed record ConnectOptions(
     /// <summary>API key for LanceDB Cloud/Enterprise connections.</summary>
     string? ApiKey = null,
     /// <summary>Region for LanceDB Cloud/Enterprise connections.</summary>
-    string? Region = null,
+    string? Region = "us-east-1",
     /// <summary>Overrides the LanceDB Cloud/Enterprise REST host. Ignored for other URIs.</summary>
     string? HostOverride = null,
     /// <summary>Overrides the LanceDB Cloud/Enterprise SQL service host. Ignored for other URIs.</summary>
@@ -134,9 +134,19 @@ public sealed record ConnectOptions(
 }
 
 /// <summary>Options for <see cref="Table.QueryWithOptionsAsync"/>.</summary>
-public sealed record QueryOptions(string? Filter = null, string[]? SelectColumns = null, uint? Limit = null)
+public sealed record QueryOptions(
+    string? Filter = null,
+    string[]? SelectColumns = null,
+    uint? Limit = null,
+    /// <summary>
+    /// MemWAL read routing. <c>null</c> reads through the LSM tiers when the table has an LSM
+    /// write spec (so un-compacted upserts are visible); <c>true</c> requires a spec; <c>false</c>
+    /// reads the base table only.
+    /// </summary>
+    bool? UseRte = null
+)
 {
-    internal Interop.QueryOptions ToInterop() => new(Filter, SelectColumns, Limit);
+    internal Interop.QueryOptions ToInterop() => new(Filter, SelectColumns, Limit, UseRte);
 }
 
 /// <summary>Options for <see cref="Table.VectorSearchWithOptionsAsync"/>.</summary>
@@ -147,7 +157,13 @@ public sealed record VectorQueryOptions(
     string? Column = null,
     uint? Nprobes = null,
     uint? RefineFactor = null,
-    DistanceType? DistanceType = null
+    DistanceType? DistanceType = null,
+    /// <summary>
+    /// MemWAL read routing. <c>null</c> reads through the LSM tiers when the table has an LSM
+    /// write spec (so un-compacted upserts are visible); <c>true</c> requires a spec; <c>false</c>
+    /// reads the base table only.
+    /// </summary>
+    bool? UseRte = null
 )
 {
     internal Interop.VectorQueryOptions ToInterop() =>
@@ -158,7 +174,8 @@ public sealed record VectorQueryOptions(
             Column,
             Nprobes,
             RefineFactor,
-            this.DistanceType?.ToInterop()
+            this.DistanceType?.ToInterop(),
+            UseRte
         );
 }
 
@@ -168,10 +185,16 @@ public sealed record FullTextSearchOptions(
     string[]? Columns = null,
     string? Filter = null,
     string[]? SelectColumns = null,
-    uint? Limit = null
+    uint? Limit = null,
+    /// <summary>
+    /// MemWAL read routing. <c>null</c> reads through the LSM tiers when the table has an LSM
+    /// write spec (so un-compacted upserts are visible); <c>true</c> requires a spec; <c>false</c>
+    /// reads the base table only.
+    /// </summary>
+    bool? UseRte = null
 )
 {
-    internal Interop.FullTextSearchOptions ToInterop() => new(Columns, Filter, SelectColumns, Limit);
+    internal Interop.FullTextSearchOptions ToInterop() => new(Columns, Filter, SelectColumns, Limit, UseRte);
 }
 
 /// <summary>How <see cref="Table.HybridSearchAsync"/> normalizes each sub-query's scores before reranking.</summary>
@@ -215,7 +238,13 @@ public sealed record HybridQueryOptions(
     string? Column = null,
     uint? Nprobes = null,
     uint? RefineFactor = null,
-    DistanceType? DistanceType = null
+    DistanceType? DistanceType = null,
+    /// <summary>
+    /// MemWAL read routing. <c>null</c> reads through the LSM tiers when the table has an LSM
+    /// write spec (so un-compacted upserts are visible); <c>true</c> requires a spec; <c>false</c>
+    /// reads the base table only.
+    /// </summary>
+    bool? UseRte = null
 )
 {
     internal Interop.HybridQueryOptions ToInterop() =>
@@ -229,6 +258,7 @@ public sealed record HybridQueryOptions(
             Column,
             Nprobes,
             RefineFactor,
-            this.DistanceType?.ToInterop()
+            this.DistanceType?.ToInterop(),
+            UseRte
         );
 }

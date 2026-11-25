@@ -46,6 +46,19 @@ services:
       # Only needed for connector configs that use LanceDB-computed embeddings, e.g.
       # lancedb.embedding.openai.api.key=${env:OPENAI_API_KEY} with the env config provider.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Only needed for connectors/lancedb-sink-enterprise.json, which reads these through the
+      # env config provider. Export them (or put them in a .env file next to this one) before
+      # `docker compose up`. LANCEDB_HOST_OVERRIDE is the cluster's endpoint, e.g.
+      # https://lancedb.example.com, or http://host.docker.internal:<port> for a cluster
+      # port-forwarded to this host.
+      LANCEDB_URI: ${LANCEDB_URI:-db://kafka-connect}
+      LANCEDB_API_KEY: ${LANCEDB_API_KEY:-}
+      LANCEDB_REGION: ${LANCEDB_REGION:-us-east-1}
+      LANCEDB_HOST_OVERRIDE: ${LANCEDB_HOST_OVERRIDE:-}
+    extra_hosts:
+      # Lets the worker reach an Enterprise cluster exposed on the host (Docker Desktop and
+      # Podman already define this name; Linux Docker Engine needs the mapping).
+      - "host.docker.internal:host-gateway"
     volumes:
       # LanceDB tables land here, so they can be opened from the host afterwards.
       - ./lancedb-data:/data/lancedb

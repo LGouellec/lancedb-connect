@@ -7,10 +7,12 @@ use lancedb::table::{ColumnKind, TableDefinition};
 
 use crate::convert::{
     arrow_to_schema, collect_json_rows, record_batch_to_json_rows, rows_to_record_batch,
+    schema_to_arrow,
 };
 use crate::embedding::EmbeddingRegistry;
 use crate::error::{Error, LanceDbBindingError};
 use crate::index::Index;
+use crate::rte::{RteStats, RteWriteSpec, MergeInsertOptions, MergeResult};
 use crate::reranker::without_hybrid_internal_columns;
 use crate::types::{
     AddOptions, AddResult, ColumnUpdate, CreateIndexOptions, DeleteResult, FullTextSearchOptions,
@@ -259,6 +261,9 @@ impl Table {
         if let Some(limit) = options.limit {
             query = query.limit(limit as usize);
         }
+        if let Some(use_rte) = options.use_rte {
+            query = query.use_rte(use_rte);
+        }
         let stream = query.execute().await?;
         collect_json_rows(stream).await
     }
@@ -285,7 +290,7 @@ impl Table {
             query = query.column(&column);
         }
         if let Some(nprobes) = options.nprobes {
-            query = query.nprobes(nprobes as usize);
+            query = query.nprobes(nprobes as usize)?;
         }
         if let Some(refine_factor) = options.refine_factor {
             query = query.refine_factor(refine_factor);
@@ -302,6 +307,9 @@ impl Table {
         }
         if let Some(limit) = options.limit {
             query = query.limit(limit as usize);
+        }
+        if let Some(use_rte) = options.use_rte {
+            query = query.use_rte(use_rte);
         }
         let stream = query.execute().await?;
         collect_json_rows(stream).await
@@ -336,6 +344,9 @@ impl Table {
         if let Some(limit) = options.limit {
             builder = builder.limit(limit as usize);
         }
+        if let Some(use_rte) = options.use_rte {
+            builder = builder.use_rte(use_rte);
+        }
         let stream = builder.execute().await?;
         collect_json_rows(stream).await
     }
@@ -368,7 +379,7 @@ impl Table {
             builder = builder.column(&column);
         }
         if let Some(nprobes) = options.nprobes {
-            builder = builder.nprobes(nprobes as usize);
+            builder = builder.nprobes(nprobes as usize)?;
         }
         if let Some(refine_factor) = options.refine_factor {
             builder = builder.refine_factor(refine_factor);
@@ -387,6 +398,9 @@ impl Table {
             builder = builder.limit(limit as usize);
         }
 
+        if let Some(use_rte) = options.use_rte {
+            builder = builder.use_rte(use_rte);
+        }
         use futures::TryStreamExt;
         let batches: Vec<_> = builder.execute().await?.try_collect().await?;
         let mut rows = Vec::new();
@@ -394,6 +408,185 @@ impl Table {
             rows.extend(record_batch_to_json_rows(&without_hybrid_internal_columns(batch)?)?);
         }
         Ok(rows)
+    }
+
+    /// Adds `columns` to the table, filled with nulls for every existing row; every new column
+    /// must therefore be nullable. Returns the commit version, or `0` if unknown.
+    pub async fn add_columns(&self, columns: Vec<SchemaField>) -> Result<u64, Error> {
+        if columns.is_empty() {
+            return Err(Error::Invalid {
+                message: "add_columns: at least one column is required".to_string(),
+            });
+        }
+        if let Some(field) = columns.iter().find(|field| !field.nullable) {
+            return Err(Error::Invalid {
+                message: format!(
+                    "add_columns: column '{}' must be nullable, since existing rows get null",
+                    field.name
+                ),
+            });
+        }
+        let schema = schema_to_arrow(&columns)?;
+        let result = self
+            .inner
+            .add_columns()
+            .transform(lancedb::table::NewColumnTransform::AllNulls(schema))
+            .execute()
+            .await?;
+        Ok(result.version)
+    }
+
+    /// Removes `columns` (and their data) from the table. Returns the commit version, or `0` if
+    /// unknown.
+    pub async fn drop_columns(&self, columns: Vec<String>) -> Result<u64, Error> {
+        validate_columns(&columns)?;
+        let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
+        let result = self.inner.drop_columns(&columns).await?;
+        Ok(result.version)
+    }
+
+    /// Records `columns` as the table's unenforced primary key (not checked for uniqueness by
+    /// LanceDB). Required before [`Table::enable_rte`]: the MemWAL dedups upserts by
+    /// this key.
+    pub async fn set_unenforced_primary_key(&self, columns: Vec<String>) -> Result<(), Error> {
+        validate_columns(&columns)?;
+        self.inner
+            .set_unenforced_primary_key(columns)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Merges rows into the table: matches each source row to target rows on `options.on`, then
+    /// updates, inserts and/or deletes as `options` requests.
+    ///
+    /// Each entry of `rows_json` is one row, encoded as a JSON object whose keys match the
+    /// table's column names. Unlike [`Table::add`], `merge_insert` does not compute embedding
+    /// columns, so rows must supply them.
+    ///
+    /// On a table with an RTE write spec (see [`Table::enable_rte`]) an upsert (see
+    /// [`crate::merge_insert_upsert_options`]) is routed through the MemWAL: it returns once the
+    /// rows are durable in the write-ahead log, and every row of one call must route to the
+    /// same shard.
+    pub async fn merge_insert(
+        &self,
+        rows_json: Vec<String>,
+        options: MergeInsertOptions,
+    ) -> Result<MergeResult, Error> {
+        validate_rows(&rows_json)?;
+        if !options.when_matched_update_all
+            && !options.when_not_matched_insert_all
+            && !options.when_not_matched_by_source_delete
+        {
+            return Err(Error::Invalid {
+                message: "merge_insert: at least one of when_matched_update_all, \
+                    when_not_matched_insert_all or when_not_matched_by_source_delete must be set"
+                    .to_string(),
+            });
+        }
+        let schema = self.inner.schema().await?;
+        let batch = rows_to_record_batch(schema.clone(), &rows_json)?;
+        let reader = arrow_array::RecordBatchIterator::new(vec![Ok(batch)], schema);
+
+        let on: Vec<&str> = options.on.iter().map(String::as_str).collect();
+        let mut builder = self.inner.merge_insert(&on);
+        if options.when_matched_update_all {
+            builder.when_matched_update_all(options.when_matched_update_all_filter);
+        }
+        if options.when_not_matched_insert_all {
+            builder.when_not_matched_insert_all();
+        }
+        if options.when_not_matched_by_source_delete {
+            builder.when_not_matched_by_source_delete(
+                options.when_not_matched_by_source_delete_filter,
+            );
+        }
+        if let Some(use_index) = options.use_index {
+            builder.use_index(use_index);
+        }
+        if let Some(use_rte) = options.use_rte {
+            builder.use_rte(use_rte);
+        }
+        if let Some(validate) = options.validate_single_shard {
+            builder.validate_single_shard(validate);
+        }
+        if let Some(timeout) = options.timeout_millis {
+            builder.timeout(std::time::Duration::from_millis(timeout));
+        }
+        let result = builder.execute(Box::new(reader)).await?;
+        Ok(result.into())
+    }
+
+    /// Installs a RTE (MemWAL) write spec, routing future upsert [`Table::merge_insert`] calls
+    /// through the MemWAL and queries through its LSM tiers. Requires an unenforced primary
+    /// key (see [`Table::set_unenforced_primary_key`]); errors if a spec is already set.
+    pub async fn enable_rte(&self, spec: RteWriteSpec) -> Result<(), Error> {
+        self.inner
+            .enable_rte(spec.into())
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Removes the MemWAL write spec, closing any cached shard writers first. Errors if no
+    /// spec is set.
+    pub async fn disable_rte(&self) -> Result<(), Error> {
+        self.inner.disable_rte().await.map_err(Into::into)
+    }
+
+    /// Returns the installed MemWAL write spec, or `None` when the table has none.
+    pub async fn get_rte_spec(&self) -> Result<Option<RteWriteSpec>, Error> {
+        Ok(self.inner.get_rte_spec().await?.map(Into::into))
+    }
+
+    /// Drains and closes the MemWAL shard writers this handle caches, flushing pending data.
+    /// Writers reopen lazily on the next MemWAL `merge_insert`; a no-op when none are cached.
+    pub async fn close_rte_writers(&self) -> Result<(), Error> {
+        self.inner.close_rte_writers().await.map_err(Into::into)
+    }
+
+    /// Seals every bucket's active memtable into L0 without touching the base table.
+    /// Remote (LanceDB Cloud/Enterprise) tables only.
+    pub async fn flush_rte(&self) -> Result<(), Error> {
+        self.inner.flush_rte().await.map_err(Into::into)
+    }
+
+    /// Runs one bounded L0 -> base compaction pass per bucket. Remote tables only.
+    pub async fn compact_rte(&self) -> Result<(), Error> {
+        self.inner.compact_rte().await.map_err(Into::into)
+    }
+
+    /// Converges the MemWAL into the base table: flushes, then compacts until every
+    /// generation that existed at the flush has reached the base table. Best-effort under
+    /// concurrent writes, idempotent, and unbounded in time -- `timeout_millis` caps the wait
+    /// (abandoning partway is harmless). Remote tables only.
+    pub async fn checkpoint_rte(&self, timeout_millis: Option<u64>) -> Result<(), Error> {
+        let checkpoint = self.inner.checkpoint_rte();
+        match timeout_millis {
+            None => checkpoint.await.map_err(Into::into),
+            Some(millis) => {
+                match tokio::time::timeout(std::time::Duration::from_millis(millis), checkpoint)
+                    .await
+                {
+                    Ok(result) => result.map_err(Into::into),
+                    Err(_) => Err(Error::Internal {
+                        message: format!("checkpoint_rte timed out after {millis} ms"),
+                    }),
+                }
+            }
+        }
+    }
+
+    /// Reads live per-bucket MemWAL state, or `None` when the table has no write spec.
+    /// `include_sstable_rows` adds a row count per L0 generation (costlier). Remote tables
+    /// only.
+    pub async fn get_rte_stats(
+        &self,
+        include_sstable_rows: bool,
+    ) -> Result<Option<RteStats>, Error> {
+        Ok(self
+            .inner
+            .get_rte_stats(include_sstable_rows)
+            .await?
+            .map(Into::into))
     }
 
     /// Returns the table's current version number.

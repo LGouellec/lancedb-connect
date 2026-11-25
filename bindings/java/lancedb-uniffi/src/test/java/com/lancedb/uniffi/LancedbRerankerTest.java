@@ -49,7 +49,7 @@ final class LancedbRerankerTest {
     }
 
     private static HybridQueryOptions withReranker(Reranker reranker) {
-        return new HybridQueryOptions(reranker, null, null, null, null, null, null, null, null, null);
+        return new HybridQueryOptions(reranker, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test

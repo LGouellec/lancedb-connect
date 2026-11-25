@@ -35,6 +35,26 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
         IBM_WATSONX
     }
 
+    /** How an RTE (MemWAL) write spec installed by the connector shards rows. */
+    public enum RteSharding {
+        /** Every write goes to a single shard. */
+        UNSHARDED,
+        /** Hash-bucket sharding of {@link #RTE_SHARDING_COLUMN_CONFIG} into a fixed number of buckets. */
+        BUCKET,
+        /** One shard per distinct value of {@link #RTE_SHARDING_COLUMN_CONFIG}. */
+        IDENTITY
+    }
+
+    /** How a destination table's columns follow changes in the records' schema. */
+    public enum SchemaEvolution {
+        /** Never alter an existing table. */
+        NONE,
+        /** Add a column for every new record field. */
+        ADD,
+        /** Add columns for new fields and drop columns whose field left the record schema. */
+        ADD_DROP
+    }
+
     public static final String URI_CONFIG = "lancedb.uri";
     private static final String URI_DOC =
             "LanceDB database URI. A local filesystem path (e.g. /data/lancedb), an object-store URI "
@@ -48,6 +68,12 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
 
     public static final String REGION_CONFIG = "lancedb.region";
     private static final String REGION_DOC = "Region for LanceDB Cloud/Enterprise connections.";
+
+    public static final String HOST_OVERRIDE_CONFIG = "lancedb.host.override";
+    private static final String HOST_OVERRIDE_DOC =
+            "Endpoint of a self-hosted LanceDB Enterprise cluster (e.g. https://lancedb.example.com), "
+                    + "used instead of the LanceDB Cloud endpoint derived from lancedb.uri and "
+                    + "lancedb.region. Only applies to db:// URIs.";
 
     public static final String TABLE_NAME_FORMAT_CONFIG = "lancedb.table.name.format";
     public static final String TABLE_NAME_FORMAT_DEFAULT = "${topic}";
@@ -302,10 +328,80 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
     private static final String EMBEDDING_IBM_WATSONX_IAM_URL_DOC =
             "Overrides the default 'https://iam.cloud.ibm.com/identity/token' IAM token endpoint.";
 
+    public static final String SCHEMA_EVOLUTION_CONFIG = "lancedb.schema.evolution";
+    private static final String SCHEMA_EVOLUTION_DEFAULT = "none";
+    private static final String SCHEMA_EVOLUTION_DOC =
+            "How an existing table's columns follow the records' schema, checked on the first record "
+                    + "for each table after the task starts and again whenever the record schema "
+                    + "changes. 'none' (default) never alters a table: unknown record fields are "
+                    + "ignored and missing ones written as null. 'add' adds a nullable column for "
+                    + "every new top-level field. 'add-drop' also drops columns whose field is no "
+                    + "longer in the record's schema -- only for records with a declared Connect "
+                    + "schema (Struct), never for schemaless JSON where a missing key may just be "
+                    + "absent. The vector, embedding source/destination, and RTE primary key and "
+                    + "sharding columns are never dropped.";
+
+    public static final String RTE_ENABLED_CONFIG = "lancedb.rte.enabled";
+    public static final boolean RTE_ENABLED_DEFAULT = false;
+    private static final String RTE_ENABLED_DOC =
+            "Whether to write through LanceDB's real-time engine (RTE, the MemWAL LSM write path). "
+                    + "When false (default), records are appended with add(). When true, records are "
+                    + "upserted with merge_insert() keyed on 'lancedb.rte.primary.key'"
+                    + ": each destination table gets that unenforced primary key and an RTE write "
+                    + "spec installed if it has none yet, and rows are routed per shard. Not "
+                    + "compatible with 'lancedb.embedding.provider' (merge_insert does not compute "
+                    + "embedding columns).";
+
+    public static final String RTE_PRIMARY_KEY_CONFIG = "lancedb.rte.primary.key";
+    private static final String RTE_PRIMARY_KEY_DOC =
+            "Record field used as the table's unenforced primary key, which the RTE dedups upserts "
+                    + "on (LanceDB supports a single-column key only). Required when "
+                    + RTE_ENABLED_CONFIG + " is true. Only "
+                    + "used for tables that do not have an RTE write spec yet; a table that already "
+                    + "has one keeps its own primary key.";
+
+    public static final String RTE_SHARDING_CONFIG = "lancedb.rte.sharding";
+    private static final String RTE_SHARDING_DEFAULT = "unsharded";
+    private static final String RTE_SHARDING_DOC =
+            "How the RTE write spec installed on a table shards rows: 'unsharded' (default; a single "
+                    + "shard), 'bucket' (Murmur3 hash of " + "'lancedb.rte.sharding.column'"
+                    + " into 'lancedb.rte.sharding.num.buckets' buckets), or 'identity' (one shard "
+                    + "per distinct value of the sharding column, which must be a deterministic "
+                    + "function of the primary key). Only used for tables without an RTE write spec "
+                    + "yet; the connector always routes rows by the spec actually installed.";
+
+    public static final String RTE_SHARDING_COLUMN_CONFIG = "lancedb.rte.sharding.column";
+    private static final String RTE_SHARDING_COLUMN_DOC =
+            "Column the 'bucket' and 'identity' sharding strategies route on. Defaults to "
+                    + RTE_PRIMARY_KEY_CONFIG + ".";
+
+    public static final String RTE_SHARDING_NUM_BUCKETS_CONFIG = "lancedb.rte.sharding.num.buckets";
+    private static final String RTE_SHARDING_NUM_BUCKETS_DOC =
+            "Number of buckets, in [1, 1024]. Required when " + RTE_SHARDING_CONFIG + " is 'bucket'.";
+
+    public static final String RTE_MAINTAINED_INDEXES_CONFIG = "lancedb.rte.maintained.indexes";
+    private static final String RTE_MAINTAINED_INDEXES_DOC =
+            "Comma-separated names of the indexes the RTE keeps up to date in memory as rows are "
+                    + "appended. Unset (default) maintains every index the table has when the spec is "
+                    + "installed; an empty value maintains none.";
+
+    public static final String RTE_FLUSH_INTERVAL_MS_CONFIG = "lancedb.rte.flush.interval.ms";
+    public static final long RTE_FLUSH_INTERVAL_MS_DEFAULT = 0L;
+    private static final String RTE_FLUSH_INTERVAL_MS_DOC =
+            "How often, in milliseconds, each task flushes the RTE tables it has written to since "
+                    + "its last flush. 0 (default) never flushes from the connector and leaves it to "
+                    + "LanceDB: the cluster for LanceDB Cloud/Enterprise, the MemWAL writer's own "
+                    + "thresholds otherwise. On LanceDB Cloud/Enterprise (db:// URIs) a flush seals "
+                    + "the table's memtables into L0 (flush_rte). flush_rte is not supported on other "
+                    + "URIs, so there the task drains and closes its shard writer instead "
+                    + "(close_rte_writers), which makes the rows readable by other processes. "
+                    + "Only used when " + RTE_ENABLED_CONFIG + " is true.";
+
     public static final ConfigDef CONFIG_DEF = new ConfigDef()
             .define(URI_CONFIG, Type.STRING, ConfigDef.NO_DEFAULT_VALUE, Importance.HIGH, URI_DOC)
             .define(API_KEY_CONFIG, Type.PASSWORD, null, Importance.HIGH, API_KEY_DOC)
             .define(REGION_CONFIG, Type.STRING, null, Importance.MEDIUM, REGION_DOC)
+            .define(HOST_OVERRIDE_CONFIG, Type.STRING, null, Importance.MEDIUM, HOST_OVERRIDE_DOC)
             .define(
                     TABLE_NAME_FORMAT_CONFIG,
                     Type.STRING,
@@ -580,7 +676,45 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
                     Type.STRING,
                     null,
                     Importance.LOW,
-                    EMBEDDING_IBM_WATSONX_IAM_URL_DOC);
+                    EMBEDDING_IBM_WATSONX_IAM_URL_DOC)
+            .define(
+                    SCHEMA_EVOLUTION_CONFIG,
+                    Type.STRING,
+                    SCHEMA_EVOLUTION_DEFAULT,
+                    ConfigDef.ValidString.in("none", "add", "add-drop"),
+                    Importance.MEDIUM,
+                    SCHEMA_EVOLUTION_DOC)
+            .define(RTE_ENABLED_CONFIG, Type.BOOLEAN, RTE_ENABLED_DEFAULT, Importance.HIGH, RTE_ENABLED_DOC)
+            .define(RTE_PRIMARY_KEY_CONFIG, Type.STRING, null, Importance.HIGH, RTE_PRIMARY_KEY_DOC)
+            .define(
+                    RTE_SHARDING_CONFIG,
+                    Type.STRING,
+                    RTE_SHARDING_DEFAULT,
+                    ConfigDef.ValidString.in("unsharded", "bucket", "identity"),
+                    Importance.MEDIUM,
+                    RTE_SHARDING_DOC)
+            .define(RTE_SHARDING_COLUMN_CONFIG, Type.STRING, null, Importance.MEDIUM, RTE_SHARDING_COLUMN_DOC)
+            // Optional, so bounds are checked in validateRteConfig() rather than with a Range
+            // validator (see the VECTOR_DIMENSION_CONFIG comment above).
+            .define(
+                    RTE_SHARDING_NUM_BUCKETS_CONFIG,
+                    Type.INT,
+                    null,
+                    Importance.MEDIUM,
+                    RTE_SHARDING_NUM_BUCKETS_DOC)
+            .define(
+                    RTE_MAINTAINED_INDEXES_CONFIG,
+                    Type.LIST,
+                    null,
+                    Importance.LOW,
+                    RTE_MAINTAINED_INDEXES_DOC)
+            .define(
+                    RTE_FLUSH_INTERVAL_MS_CONFIG,
+                    Type.LONG,
+                    RTE_FLUSH_INTERVAL_MS_DEFAULT,
+                    ConfigDef.Range.atLeast(0L),
+                    Importance.MEDIUM,
+                    RTE_FLUSH_INTERVAL_MS_DOC);
 
     public LanceDbSinkConnectorConfig(Map<String, String> props) {
         super(CONFIG_DEF, props);
@@ -588,6 +722,45 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
         // validator because the field is optional (see the CONFIG_DEF comment above).
         getVectorDimension();
         validateEmbeddingConfig();
+        validateRteConfig();
+    }
+
+    private void validateRteConfig() {
+        if (!isRteEnabled()) {
+            return;
+        }
+        String primaryKey = getRtePrimaryKey();
+        if (primaryKey == null) {
+            throw new ConfigException(
+                    RTE_PRIMARY_KEY_CONFIG, null, "Required when " + RTE_ENABLED_CONFIG + " is true");
+        }
+        if (primaryKey.contains(",")) {
+            throw new ConfigException(
+                    RTE_PRIMARY_KEY_CONFIG,
+                    primaryKey,
+                    "LanceDB only supports a single-column unenforced primary key");
+        }
+        if (getEmbeddingProvider() != EmbeddingProvider.NONE) {
+            throw new ConfigException(
+                    EMBEDDING_PROVIDER_CONFIG,
+                    getString(EMBEDDING_PROVIDER_CONFIG),
+                    "Not supported when " + RTE_ENABLED_CONFIG + " is true: the RTE write path "
+                            + "(merge_insert) does not compute embedding columns, so records must "
+                            + "carry their vector");
+        }
+        if (getRteSharding() == RteSharding.BUCKET) {
+            Integer numBuckets = getRteShardingNumBuckets();
+            if (numBuckets == null) {
+                throw new ConfigException(
+                        RTE_SHARDING_NUM_BUCKETS_CONFIG,
+                        null,
+                        "Required when " + RTE_SHARDING_CONFIG + " is 'bucket'");
+            }
+            if (numBuckets < 1 || numBuckets > 1024) {
+                throw new ConfigException(
+                        RTE_SHARDING_NUM_BUCKETS_CONFIG, numBuckets, "Value must be in [1, 1024]");
+            }
+        }
     }
 
     private void validateEmbeddingConfig() {
@@ -647,6 +820,16 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
         return getString(REGION_CONFIG);
     }
 
+    /**
+     * Returns null for a blank value as well as an unset one, so a config that resolves the
+     * endpoint from an empty environment variable (e.g. {@code ${env:LANCEDB_HOST_OVERRIDE}})
+     * falls back to the default LanceDB Cloud endpoint instead of an empty host.
+     */
+    public String getHostOverride() {
+        String value = getString(HOST_OVERRIDE_CONFIG);
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     public String getTableNameFormat() {
         return getString(TABLE_NAME_FORMAT_CONFIG);
     }
@@ -677,6 +860,57 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
 
     public long getRequestTimeoutMs() {
         return getLong(REQUEST_TIMEOUT_MS_CONFIG);
+    }
+
+    public SchemaEvolution getSchemaEvolution() {
+        return SchemaEvolution.valueOf(
+                getString(SCHEMA_EVOLUTION_CONFIG).toUpperCase(Locale.ROOT).replace('-', '_'));
+    }
+
+    public boolean isRteEnabled() {
+        return getBoolean(RTE_ENABLED_CONFIG);
+    }
+
+    /** The primary key column, or {@code null} when unset or blank. */
+    public String getRtePrimaryKey() {
+        String column = getString(RTE_PRIMARY_KEY_CONFIG);
+        return column == null || column.isBlank() ? null : column.trim();
+    }
+
+    public RteSharding getRteSharding() {
+        return RteSharding.valueOf(getString(RTE_SHARDING_CONFIG).toUpperCase(Locale.ROOT));
+    }
+
+    /** The configured sharding column, defaulting to the primary key column. */
+    public String getRteShardingColumn() {
+        String column = getString(RTE_SHARDING_COLUMN_CONFIG);
+        if (column != null && !column.isBlank()) {
+            return column.trim();
+        }
+        return getRtePrimaryKey();
+    }
+
+    public Integer getRteShardingNumBuckets() {
+        return getInt(RTE_SHARDING_NUM_BUCKETS_CONFIG);
+    }
+
+    /** {@code null} maintains every index the table has when the spec is installed. */
+    public List<String> getRteMaintainedIndexes() {
+        List<String> indexes = getList(RTE_MAINTAINED_INDEXES_CONFIG);
+        if (indexes == null) {
+            return null;
+        }
+        return indexes.stream().map(String::trim).filter(name -> !name.isEmpty()).toList();
+    }
+
+    /** Interval between connector-driven RTE flushes; 0 leaves flushing to LanceDB. */
+    public long getRteFlushIntervalMs() {
+        return getLong(RTE_FLUSH_INTERVAL_MS_CONFIG);
+    }
+
+    /** Whether {@link #getUri()} names a LanceDB Cloud/Enterprise database rather than a path. */
+    public boolean isRemote() {
+        return getUri().startsWith("db://");
     }
 
     /** Resolves {@link #getTableNameFormat()} against a record's topic. */

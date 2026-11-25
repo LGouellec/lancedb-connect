@@ -79,8 +79,65 @@ docker compose down          # stop (tables in ./lancedb-data are kept)
 | `connectors/lancedb-sink-sentence-transformers.json` | `articles` | Computed by LanceDB from `title` with a local sentence-transformers model. No API key needed, but the task downloads the model from HuggingFace on startup. |
 | `connectors/lancedb-sink-openai.json` | `articles-openai` | Computed by LanceDB from `title` with OpenAI. Export `OPENAI_API_KEY` before `docker compose up`; the config reads it through the worker's `env` config provider. |
 
+| `connectors/lancedb-sink-rte.json` | `items-rte` | Precomputed `vector` field. Rows are upserted on `id` through the real-time engine (`merge_insert`) instead of appended, and new record fields become new columns (`lancedb.schema.evolution=add`). The task flushes every 5 s (`lancedb.rte.flush.interval.ms`), so the rows become visible from the host shortly after they're written. |
+
+| `connectors/lancedb-sink-enterprise.json` | `items-enterprise` | Precomputed `vector` field, written to a LanceDB Enterprise cluster instead of the local directory. See **LanceDB Enterprise** below. |
+
 For the embedding configs, produce records with a `title` text field and no `vector`, e.g.
 `{"id": 1, "title": "a quick brown fox"}`.
+
+For the RTE config, produce the same `id` twice to see an upsert rather than a second row, and add
+a field to see the table gain a column:
+
+```sh
+printf '%s\n' \
+    '{"id": 1, "title": "first",  "vector": [0.1, 0.2, 0.3, 0.4]}' \
+    '{"id": 1, "title": "update", "vector": [0.1, 0.2, 0.3, 0.4], "price": 9.5}' \
+    | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+        --bootstrap-server localhost:9092 --topic items-rte
+```
+
+## LanceDB Enterprise
+
+`connectors/lancedb-sink-enterprise.json` writes to a LanceDB Enterprise cluster rather than to
+`./lancedb-data`. The connection settings come from the `connect` container's environment,
+through the worker's `env` config provider, so the API key never appears in the connector
+config or in `GET /connectors` output:
+
+| Variable | Default | Description |
+|---|---|---|
+| `LANCEDB_URI` | `db://kafka-connect` | Database URI on the cluster. |
+| `LANCEDB_API_KEY` | *(empty)* | API key for the cluster. |
+| `LANCEDB_REGION` | `us-east-1` | Region. |
+| `LANCEDB_HOST_OVERRIDE` | *(empty)* | The cluster's endpoint, e.g. `https://lancedb.example.com`. Leave it empty to target LanceDB Cloud instead. Use `http://host.docker.internal:<port>` for a cluster port-forwarded to your machine. |
+
+Set them in your shell or in a `.env` file next to `docker-compose.yml`, then (re)create the
+worker so it picks them up:
+
+```sh
+cat > .env <<'EOF'
+LANCEDB_URI=db://kafka-connect
+LANCEDB_API_KEY=sk_...
+LANCEDB_REGION=us-east-1
+LANCEDB_HOST_OVERRIDE=https://lancedb.example.com
+EOF
+
+docker compose up -d --build --wait
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server localhost:9092 --create --if-not-exists --topic items-enterprise
+curl -X PUT -H 'Content-Type: application/json' \
+    --data @connectors/lancedb-sink-enterprise.json \
+    http://localhost:8083/connectors/lancedb-sink-enterprise/config
+
+echo '{"id": 1, "title": "hello", "vector": [0.1, 0.2, 0.3, 0.4]}' \
+    | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+        --bootstrap-server localhost:9092 --topic items-enterprise
+curl -s http://localhost:8083/connectors/lancedb-sink-enterprise/status
+```
+
+To upsert through the real-time engine on the cluster, add the `lancedb.rte.*` settings from
+`connectors/lancedb-sink-rte.json` to this config. On a cluster you can leave out
+`lancedb.rte.flush.interval.ms` (or set it to `0`) to let the cluster decide when to flush.
 
 ## Files
 

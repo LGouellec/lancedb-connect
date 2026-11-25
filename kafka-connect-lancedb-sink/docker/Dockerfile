@@ -67,16 +67,33 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/liblancedb_uniffi.so /prebuilt/$prefix/ \
     && echo $prefix > /prebuilt/PREFIX
 
+# Release version stamped on the jars (e.g. 0.2.0); empty keeps gradle.properties' SNAPSHOT version.
+ARG VERSION=
+
 # prebuiltDir makes the included ../bindings/java build use the library above instead of running
 # its own (debug, host) `cargo build`.
 RUN --mount=type=cache,target=/root/.gradle \
     cd kafka-connect-lancedb-sink \
     && ./gradlew --no-daemon --console=plain assemble \
         -Plancedb.native.prebuiltDir=/prebuilt \
-        -Plancedb.native.rids=$(cat /prebuilt/PREFIX)
+        -Plancedb.native.rids=$(cat /prebuilt/PREFIX) \
+        ${VERSION:+-Pversion=$VERSION}
 
 # ---------------------------------------------------------------------------------------------
-# Runtime: a Kafka Connect distributed worker on JDK 25.
+# Plugin export (not part of the image): the plugin.path directory plus the Linux native library,
+# for release archives. CI extracts it with
+#   docker buildx build --target plugin-dist --output type=local,dest=<dir> ...
+# The generated binding loads the native library from java.library.path or from the absolute
+# path in -Duniffi.component.lancedb.libraryOverride, not from inside the jar, so it ships
+# alongside the jars.
+# ---------------------------------------------------------------------------------------------
+FROM scratch AS plugin-dist
+COPY --from=builder /src/kafka-connect-lancedb-sink/build/plugin/kafka-connect-lancedb-sink /kafka-connect-lancedb-sink/
+COPY --from=builder /prebuilt/linux-*/liblancedb_uniffi.so /kafka-connect-lancedb-sink/native/
+
+# ---------------------------------------------------------------------------------------------
+# Runtime: a Kafka Connect distributed worker on JDK 25. Must stay the last stage: it is the
+# default target, which docker-compose.yml and the CI image build use.
 # ---------------------------------------------------------------------------------------------
 FROM eclipse-temurin:25-jre
 

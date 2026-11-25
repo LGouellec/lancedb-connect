@@ -155,6 +155,73 @@ public sealed class Table : IDisposable
     public Task<string[]> HybridSearchAsync(string query, float[] vector, HybridQueryOptions? options = null) =>
         Guard.RunAsync(() => _inner.HybridSearch(query, vector, (options ?? new HybridQueryOptions()).ToInterop()));
 
+    /// <summary>
+    /// Records <paramref name="columns"/> as the table's unenforced primary key (uniqueness is
+    /// not checked). Required before <see cref="EnableRteAsync"/>: the MemWAL dedups
+    /// upserts by this key.
+    /// </summary>
+    public Task SetUnenforcedPrimaryKeyAsync(params string[] columns) =>
+        Guard.RunAsync(() => _inner.SetUnenforcedPrimaryKey(columns));
+
+    /// <summary>
+    /// Merges JSON rows into the table, matching on <see cref="MergeInsertOptions.On"/>. Unlike
+    /// <see cref="AddAsync"/>, embedding columns are not computed, so rows must supply them.
+    ///
+    /// On a table with an RTE write spec an upsert (<see cref="MergeInsertOptions.Upsert"/>) is
+    /// routed through the MemWAL; every row of one call must then route to the same shard.
+    /// </summary>
+    public async Task<MergeResult> MergeInsertAsync(IReadOnlyList<string> rowsJson, MergeInsertOptions options) =>
+        MergeResult.FromInterop(
+            await Guard.RunAsync(() => _inner.MergeInsert(rowsJson.ToArray(), options.ToInterop()))
+        );
+
+    /// <summary>
+    /// Installs a RTE (MemWAL) write spec, routing future upserts through the MemWAL and queries
+    /// through its LSM tiers. Requires an unenforced primary key; fails if a spec is already set.
+    /// </summary>
+    public Task EnableRteAsync(RteWriteSpec spec) =>
+        Guard.RunAsync(() => _inner.EnableRte(spec.ToInterop()));
+
+    /// <summary>Removes the MemWAL write spec. Fails if none is set.</summary>
+    public Task DisableRteAsync() => Guard.RunAsync(() => _inner.DisableRte());
+
+    /// <summary>Returns the installed MemWAL write spec, or <c>null</c> when there is none.</summary>
+    public async Task<RteWriteSpec?> GetRteSpecAsync()
+    {
+        var spec = await Guard.RunAsync(() => _inner.GetRteSpec());
+        return spec is null ? null : RteWriteSpec.FromInterop(spec);
+    }
+
+    /// <summary>
+    /// Drains and closes the MemWAL shard writers this handle caches, flushing pending data.
+    /// They reopen lazily on the next MemWAL write.
+    /// </summary>
+    public Task CloseRteWritersAsync() => Guard.RunAsync(() => _inner.CloseRteWriters());
+
+    /// <summary>Seals every bucket's active memtable into L0. Remote (Cloud/Enterprise) tables only.</summary>
+    public Task FlushRteAsync() => Guard.RunAsync(() => _inner.FlushRte());
+
+    /// <summary>Runs one bounded L0-to-base compaction pass per bucket. Remote tables only.</summary>
+    public Task CompactRteAsync() => Guard.RunAsync(() => _inner.CompactRte());
+
+    /// <summary>
+    /// Converges the MemWAL into the base table (flush, then compact until every generation that
+    /// existed at the flush is gone). Best-effort under concurrent writes and unbounded in time
+    /// unless <paramref name="timeout"/> is given. Remote tables only.
+    /// </summary>
+    public Task CheckpointRteAsync(TimeSpan? timeout = null) =>
+        Guard.RunAsync(() => _inner.CheckpointRte(timeout is { } t ? (ulong)t.TotalMilliseconds : null));
+
+    /// <summary>
+    /// Reads live per-bucket MemWAL state, or <c>null</c> when the table has no write spec.
+    /// Remote tables only.
+    /// </summary>
+    public async Task<RteStats?> GetRteStatsAsync(bool includeSstableRows = false)
+    {
+        var stats = await Guard.RunAsync(() => _inner.GetRteStats(includeSstableRows));
+        return stats is null ? null : RteStats.FromInterop(stats);
+    }
+
     /// <summary>The table's current version number.</summary>
     public Task<ulong> VersionAsync() => Guard.RunAsync(() => _inner.Version());
 

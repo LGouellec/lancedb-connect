@@ -1,5 +1,7 @@
 package com.lancedb.uniffi;
 
+import static com.lancedb.uniffi.TestSupport.awaitFailure;
+
 import static com.lancedb.uniffi.TestSupport.await;
 import static com.lancedb.uniffi.TestSupport.idAndVectorSchema;
 import static com.lancedb.uniffi.TestSupport.openConnection;
@@ -41,7 +43,7 @@ final class LancedbTableTest {
                 assertEquals(4, allRows.size());
 
                 List<String> filtered =
-                        await(table.queryWithOptions(new QueryOptions("id > 2", null, null)));
+                        await(table.queryWithOptions(new QueryOptions("id > 2", null, null, null)));
                 assertEquals(2, filtered.size());
 
                 DeleteResult deleted = await(table.delete("id = 4"));
@@ -92,9 +94,35 @@ final class LancedbTableTest {
                                 List.of(new ColumnUpdate("id", "100")), new UpdateOptions("id = 1")));
                 assertEquals(1L, updated.rowsUpdated());
 
-                List<String> rows = await(table.queryWithOptions(new QueryOptions("id = 100", null, null)));
+                List<String> rows = await(table.queryWithOptions(new QueryOptions("id = 100", null, null, null)));
                 assertEquals(1, rows.size());
             }
+        }
+    }
+
+    @Test
+    void addColumnsFillsNullsAndDropColumnsRemovesThem() throws Exception {
+        try (TestSupport.ManagedConnection managed = openConnection();
+                Table table = await(managed.connection().createTable(
+                        TestSupport.uniqueName("evolve"),
+                        List.of(
+                                new SchemaField("id", new DataType.Int64(), false),
+                                new SchemaField("name", new DataType.Utf8(), true)),
+                        List.of("{\"id\": 1, \"name\": \"a\"}")))) {
+            await(table.addColumns(List.of(new SchemaField("score", new DataType.Float64(), true))));
+            await(table.add(List.of("{\"id\": 2, \"name\": \"b\", \"score\": 0.5}")));
+            assertEquals(
+                    List.of("id", "name", "score"),
+                    await(table.schema()).stream().map(SchemaField::name).toList());
+
+            await(table.dropColumns(List.of("name")));
+            assertEquals(
+                    List.of("id", "score"),
+                    await(table.schema()).stream().map(SchemaField::name).toList());
+            assertEquals(2L, await(table.countRows()));
+
+            awaitFailure(Error.class,
+                    table.addColumns(List.of(new SchemaField("strict", new DataType.Int32(), false))));
         }
     }
 }

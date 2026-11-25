@@ -34,6 +34,11 @@ final class RecordConverter {
     private RecordConverter() {}
 
     static String toJsonRow(SinkRecord record) {
+        return toJsonObject(record).toString();
+    }
+
+    /** Like {@link #toJsonRow} but returns the row as a JSON object node rather than a string. */
+    static JsonNode toJsonObject(SinkRecord record) {
         Object value = record.value();
         if (value == null) {
             throw new DataException(
@@ -60,7 +65,7 @@ final class RecordConverter {
                     "Record value at " + describe(record) + " is not a JSON object; LanceDB rows must "
                             + "be objects with named columns.");
         }
-        return node.toString();
+        return node;
     }
 
     /** Extracts the vector field as a {@code List<Float>}, or {@code null} if absent/null. */
@@ -193,6 +198,68 @@ final class RecordConverter {
                             + "; cannot infer a table schema from it.");
         }
         return fields;
+    }
+
+    /**
+     * An object that is equal for two records iff they have the same shape: the Connect
+     * {@link Schema} for a {@link Struct}, or the sorted field names for a schemaless {@link Map}.
+     */
+    static Object shapeOf(SinkRecord record) {
+        Object value = record.value();
+        if (value instanceof Struct struct) {
+            return struct.schema();
+        }
+        return List.copyOf(new java.util.TreeSet<>(fieldNames(record)));
+    }
+
+    /** Whether the record's value carries a declared Connect schema (a {@link Struct}). */
+    static boolean hasDeclaredSchema(SinkRecord record) {
+        return record.value() instanceof Struct;
+    }
+
+    /** Top-level field names of the record's value, in declaration/iteration order. */
+    static List<String> fieldNames(SinkRecord record) {
+        Object value = record.value();
+        List<String> names = new java.util.ArrayList<>();
+        if (value instanceof Struct struct) {
+            for (Field field : struct.schema().fields()) {
+                names.add(field.name());
+            }
+        } else if (value instanceof Map<?, ?> map) {
+            for (Object key : map.keySet()) {
+                names.add(String.valueOf(key));
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Infers the column type of one top-level field, for schema evolution. {@code vectorField}
+     * (pass {@code null} when LanceDB computes the vector itself) is inferred as a vector column.
+     *
+     * @return the inferred field, or {@code null} when the type cannot be told from this record
+     *     yet (a schemaless field whose value is null, or a vector of unknown dimension)
+     * @throws DataException if the field's type can never be stored as a LanceDB column
+     */
+    static InferredField inferField(
+            SinkRecord record, String name, String vectorField, Integer configuredDimension) {
+        Object value = record.value();
+        if (name.equals(vectorField)) {
+            List<Float> vector = extractVector(record, vectorField);
+            if (configuredDimension != null) {
+                return InferredField.vector(name, configuredDimension);
+            }
+            return vector == null || vector.isEmpty() ? null : InferredField.vector(name, vector.size());
+        }
+        if (value instanceof Struct struct) {
+            Field field = struct.schema().field(name);
+            return field == null ? null : InferredField.scalar(name, scalarKindOf(field.schema().type(), name, record));
+        }
+        if (value instanceof Map<?, ?> map) {
+            Object raw = map.get(name);
+            return raw == null ? null : InferredField.scalar(name, scalarKindOf(raw, name, record));
+        }
+        return null;
     }
 
     private static List<InferredField> inferFromStruct(
