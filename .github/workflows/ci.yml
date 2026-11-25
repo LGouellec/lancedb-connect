@@ -27,8 +27,8 @@ concurrency:
 env:
   # Must match bindings/uniffi/Cargo.toml's uniffi version (see bindings/java/README.md and
   # bindings/dotnet/README.md).
-  UNIFFI_BINDGEN_JAVA_TAG: "0.5.2"
-  UNIFFI_BINDGEN_CS_TAG: "v0.12.0+v0.32.0"
+  UNIFFI_BINDGEN_JAVA_TAG: "0.4.1"
+  UNIFFI_BINDGEN_CS_TAG: "v0.11.0+v0.31.0"
   CSHARPIER_VERSION: "1.3.0"
   JAVA_VERSION: "25"
   DOTNET_VERSION: "10.0.x"
