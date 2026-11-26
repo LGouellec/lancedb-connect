@@ -91,7 +91,22 @@ fi
 # uniffi-bindgen-cs shells out to csharpier to format the generated bindings
 export PATH="$PATH:$HOME/.dotnet/tools"
 if [ "$generate_bindings" = true ] && ! command -v csharpier &>/dev/null; then
-    dotnet tool install -g csharpier
+    dotnet tool install -g csharpier --version 1.3.0
+fi
+
+# Global tools find the .NET runtime through DOTNET_ROOT. Package-manager installs (e.g. Homebrew)
+# don't live in the default location, so derive it from the runtime dotnet itself reports.
+if [ -z "${DOTNET_ROOT:-}" ]; then
+    runtime_dir="$(dotnet --list-runtimes | awk '/^Microsoft.NETCore.App /{print $3}' | tail -1 | tr -d '[]')"
+    [ -n "$runtime_dir" ] && export DOTNET_ROOT="$(dirname "$(dirname "$runtime_dir")")"
+fi
+
+# uniffi-bindgen-cs ignores a csharpier failure and writes unformatted code, which then fails
+# CI's "generated bindings are up to date" check (CI formats with csharpier 1.3.0). Fail early instead.
+if [ "$generate_bindings" = true ] && ! csharpier --version &>/dev/null; then
+    echo "Error: csharpier can't run (try setting DOTNET_ROOT):" >&2
+    csharpier --version >&2 || true
+    exit 1
 fi
 
 mkdir -p "$RUNTIMES_DIR"

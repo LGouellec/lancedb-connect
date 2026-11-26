@@ -5,9 +5,6 @@
 
 #nullable enable
 
-
-
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -18,34 +15,48 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+
 namespace LanceDb.Interop;
-
-
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
 // pointer to the underlying data.
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustBuffer {
+internal struct RustBuffer
+{
     public ulong capacity;
     public ulong len;
     public IntPtr data;
 
-    public static RustBuffer Alloc(int size) {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            var buffer = _UniFFILib.ffi_lancedb_uniffi_rustbuffer_alloc(Convert.ToUInt64(size), ref status);
-            if (buffer.data == IntPtr.Zero) {
-                throw new AllocationException($"RustBuffer.Alloc() returned null data pointer (size={size})");
+    public static RustBuffer Alloc(int size)
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                var buffer = _UniFFILib.ffi_lancedb_uniffi_rustbuffer_alloc(
+                    Convert.ToUInt64(size),
+                    ref status
+                );
+                if (buffer.data == IntPtr.Zero)
+                {
+                    throw new AllocationException(
+                        $"RustBuffer.Alloc() returned null data pointer (size={size})"
+                    );
+                }
+                return buffer;
             }
-            return buffer;
-        });
+        );
     }
 
-    public static void Free(RustBuffer buffer) {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.ffi_lancedb_uniffi_rustbuffer_free(buffer, ref status);
-        });
+    public static void Free(RustBuffer buffer)
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rustbuffer_free(buffer, ref status);
+            }
+        );
     }
 
     public static BigEndianStream MemoryStream(IntPtr data, long length)
@@ -89,17 +100,18 @@ internal struct RustBuffer {
 // completeness.
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct ForeignBytes {
+internal struct ForeignBytes
+{
     public int length;
     public IntPtr data;
 }
-
 
 // The FfiConverter interface handles converter types to and from the FFI
 //
 // All implementing objects should be public to support external types.  When a
 // type is external we need to import it's FfiConverter.
-internal abstract class FfiConverter<CsType, FfiType> {
+internal abstract class FfiConverter<CsType, FfiType>
+{
     // Convert an FFI type to a C# type
     public abstract CsType Lift(FfiType value);
 
@@ -128,14 +140,18 @@ internal abstract class FfiConverter<CsType, FfiType> {
     // FfiType.  It's used by the callback interface code.  Callback interface
     // returns are always serialized into a `RustBuffer` regardless of their
     // normal FFI type.
-    public RustBuffer LowerIntoRustBuffer(CsType value) {
+    public RustBuffer LowerIntoRustBuffer(CsType value)
+    {
         var rbuf = RustBuffer.Alloc(AllocationSize(value));
-        try {
+        try
+        {
             var stream = rbuf.AsWriteableStream();
             Write(value, stream);
             rbuf.len = Convert.ToUInt64(stream.Position);
             return rbuf;
-        } catch {
+        }
+        catch
+        {
             RustBuffer.Free(rbuf);
             throw;
         }
@@ -145,222 +161,295 @@ internal abstract class FfiConverter<CsType, FfiType> {
     //
     // This here mostly because of the symmetry with `lowerIntoRustBuffer()`.
     // It's currently only used by the `FfiConverterRustBuffer` class below.
-    protected CsType LiftFromRustBuffer(RustBuffer rbuf) {
+    protected CsType LiftFromRustBuffer(RustBuffer rbuf)
+    {
         var stream = rbuf.AsStream();
-        try {
-           var item = Read(stream);
-           if (stream.HasRemaining()) {
-               throw new InternalException("junk remaining in buffer after lifting, something is very wrong!!");
-           }
-           return item;
-        } finally {
+        try
+        {
+            var item = Read(stream);
+            if (stream.HasRemaining())
+            {
+                throw new InternalException(
+                    "junk remaining in buffer after lifting, something is very wrong!!"
+                );
+            }
+            return item;
+        }
+        finally
+        {
             RustBuffer.Free(rbuf);
         }
     }
 }
 
 // FfiConverter that uses `RustBuffer` as the FfiType
-internal abstract class FfiConverterRustBuffer<CsType>: FfiConverter<CsType, RustBuffer> {
-    public override CsType Lift(RustBuffer value) {
+internal abstract class FfiConverterRustBuffer<CsType> : FfiConverter<CsType, RustBuffer>
+{
+    public override CsType Lift(RustBuffer value)
+    {
         return LiftFromRustBuffer(value);
     }
-    public override RustBuffer Lower(CsType value) {
+
+    public override RustBuffer Lower(CsType value)
+    {
         return LowerIntoRustBuffer(value);
     }
 }
-
 
 // A handful of classes and functions to support the generated data structures.
 // This would be a good candidate for isolating in its own ffi-support lib.
 // Error runtime.
 [StructLayout(LayoutKind.Sequential)]
-struct UniffiRustCallStatus {
+struct UniffiRustCallStatus
+{
     public sbyte code;
     public RustBuffer error_buf;
 
-    public bool IsSuccess() {
+    public bool IsSuccess()
+    {
         return code == 0;
     }
 
-    public bool IsError() {
+    public bool IsError()
+    {
         return code == 1;
     }
 
-    public bool IsPanic() {
+    public bool IsPanic()
+    {
         return code == 2;
     }
 }
 
 // Base class for all uniffi exceptions
-internal class UniffiException: System.Exception {
-    public UniffiException(): base() {}
-    public UniffiException(string message): base(message) {}
+internal class UniffiException : System.Exception
+{
+    public UniffiException()
+        : base() { }
+
+    public UniffiException(string message)
+        : base(message) { }
 }
 
-internal class UndeclaredErrorException: UniffiException {
-    public UndeclaredErrorException(string message): base(message) {}
+internal class UndeclaredErrorException : UniffiException
+{
+    public UndeclaredErrorException(string message)
+        : base(message) { }
 }
 
-internal class PanicException: UniffiException {
-    public PanicException(string message): base(message) {}
+internal class PanicException : UniffiException
+{
+    public PanicException(string message)
+        : base(message) { }
 }
 
-internal class AllocationException: UniffiException {
-    public AllocationException(string message): base(message) {}
+internal class AllocationException : UniffiException
+{
+    public AllocationException(string message)
+        : base(message) { }
 }
 
-internal class InternalException: UniffiException {
-    public InternalException(string message): base(message) {}
+internal class InternalException : UniffiException
+{
+    public InternalException(string message)
+        : base(message) { }
 }
 
-internal class InvalidEnumException: InternalException {
-    public InvalidEnumException(string message): base(message) {
-    }
+internal class InvalidEnumException : InternalException
+{
+    public InvalidEnumException(string message)
+        : base(message) { }
 }
 
-internal class UniffiContractVersionException: UniffiException {
-    public UniffiContractVersionException(string message): base(message) {
-    }
+internal class UniffiContractVersionException : UniffiException
+{
+    public UniffiContractVersionException(string message)
+        : base(message) { }
 }
 
-internal class UniffiContractChecksumException: UniffiException {
-    public UniffiContractChecksumException(string message): base(message) {
-    }
+internal class UniffiContractChecksumException : UniffiException
+{
+    public UniffiContractChecksumException(string message)
+        : base(message) { }
 }
 
 // Each top-level error class has a companion object that can lift the error from the call status's rust buffer
-interface CallStatusErrorHandler<E> where E: System.Exception {
+interface CallStatusErrorHandler<E>
+    where E : System.Exception
+{
     E Lift(RustBuffer error_buf);
 }
 
 // CallStatusErrorHandler implementation for times when we don't expect a CALL_ERROR
-class NullCallStatusErrorHandler: CallStatusErrorHandler<UniffiException> {
+class NullCallStatusErrorHandler : CallStatusErrorHandler<UniffiException>
+{
     public static NullCallStatusErrorHandler INSTANCE = new NullCallStatusErrorHandler();
 
-    public UniffiException Lift(RustBuffer error_buf) {
+    public UniffiException Lift(RustBuffer error_buf)
+    {
         RustBuffer.Free(error_buf);
-        return new UndeclaredErrorException("library has returned an error not declared in UNIFFI interface file");
+        return new UndeclaredErrorException(
+            "library has returned an error not declared in UNIFFI interface file"
+        );
     }
 }
 
 // Helpers for calling Rust
 // In practice we usually need to be synchronized to call this safely, so it doesn't
 // synchronize itself
-class _UniffiHelpers {
+class _UniffiHelpers
+{
     public delegate void RustCallAction(ref UniffiRustCallStatus status);
     public delegate U RustCallFunc<out U>(ref UniffiRustCallStatus status);
 
     // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-    public static U RustCallWithError<U, E>(CallStatusErrorHandler<E> errorHandler, RustCallFunc<U> callback)
-        where E: System.Exception
+    public static U RustCallWithError<U, E>(
+        CallStatusErrorHandler<E> errorHandler,
+        RustCallFunc<U> callback
+    )
+        where E : System.Exception
     {
         var status = new UniffiRustCallStatus();
         var return_value = callback(ref status);
-        if (status.IsSuccess()) {
+        if (status.IsSuccess())
+        {
             return return_value;
-        } else if (status.IsError()) {
+        }
+        else if (status.IsError())
+        {
             throw errorHandler.Lift(status.error_buf);
-        } else if (status.IsPanic()) {
+        }
+        else if (status.IsPanic())
+        {
             // when the rust code sees a panic, it tries to construct a rustbuffer
             // with the message.  but if that code panics, then it just sends back
             // an empty buffer.
-            if (status.error_buf.len > 0) {
+            if (status.error_buf.len > 0)
+            {
                 throw new PanicException(FfiConverterString.INSTANCE.Lift(status.error_buf));
-            } else {
+            }
+            else
+            {
                 throw new PanicException("Rust panic");
             }
-        } else {
+        }
+        else
+        {
             throw new InternalException($"Unknown rust call status: {status.code}");
         }
     }
 
     // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-    public static void RustCallWithError<E>(CallStatusErrorHandler<E> errorHandler, RustCallAction callback)
-        where E: System.Exception
+    public static void RustCallWithError<E>(
+        CallStatusErrorHandler<E> errorHandler,
+        RustCallAction callback
+    )
+        where E : System.Exception
     {
-        _UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) => {
-            callback(ref status);
-            return 0;
-        });
+        _UniffiHelpers.RustCallWithError(
+            errorHandler,
+            (ref UniffiRustCallStatus status) =>
+            {
+                callback(ref status);
+                return 0;
+            }
+        );
     }
 
     // Call a rust function that returns a plain value
-    public static U RustCall<U>(RustCallFunc<U> callback) {
+    public static U RustCall<U>(RustCallFunc<U> callback)
+    {
         return _UniffiHelpers.RustCallWithError(NullCallStatusErrorHandler.INSTANCE, callback);
     }
 
     // Call a rust function that returns a plain value
-    public static void RustCall(RustCallAction callback) {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            callback(ref status);
-            return 0;
-        });
+    public static void RustCall(RustCallAction callback)
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                callback(ref status);
+                return 0;
+            }
+        );
     }
 }
 
-static class FFIObjectUtil {
-    public static void DisposeAll(params Object?[] list) {
+static class FFIObjectUtil
+{
+    public static void DisposeAll(params Object?[] list)
+    {
         Dispose(list);
     }
 
     // Dispose is implemented by recursive type inspection at runtime. This is because
     // generating correct Dispose calls for recursive complex types, e.g. List<List<int>>
     // is quite cumbersome.
-   private static void Dispose(Object? obj) {
-         if (obj == null) {
-             return;
-         }
+    private static void Dispose(Object? obj)
+    {
+        if (obj == null)
+        {
+            return;
+        }
 
-         if (obj is IDisposable disposable) {
-             disposable.Dispose();
-             return;
-         }
+        if (obj is IDisposable disposable)
+        {
+            disposable.Dispose();
+            return;
+        }
 
-         var objType = obj.GetType();
-         var typeCode = Type.GetTypeCode(objType);
-         if (typeCode != TypeCode.Object) {
-             return;
-         }
+        var objType = obj.GetType();
+        var typeCode = Type.GetTypeCode(objType);
+        if (typeCode != TypeCode.Object)
+        {
+            return;
+        }
 
-         var genericArguments = objType.GetGenericArguments();
-         if (genericArguments.Length == 0 && !objType.IsArray) {
-             return;
-         }
+        var genericArguments = objType.GetGenericArguments();
+        if (genericArguments.Length == 0 && !objType.IsArray)
+        {
+            return;
+        }
 
-         if (obj is System.Collections.IDictionary objDictionary) {
-             //This extra code tests to not call "Dispose" for a Dictionary<something, double>()
-             //for all values as "double" and alike doesn't support interface "IDisposable"
-             var valuesType = objType.GetGenericArguments()[1];
-             var elementValuesTypeCode = Type.GetTypeCode(valuesType);
-             if (elementValuesTypeCode != TypeCode.Object) {
-                 return;
-             }
-             foreach (var value in objDictionary.Values) {
-                 Dispose(value);
-             }
-         }
-         else if (obj is System.Collections.IEnumerable listValues) {
-             //This extra code tests to not call "Dispose" for a List<int>()
-             //for all keys as "int" and alike doesn't support interface "IDisposable"
-             var elementType = objType.IsArray ? objType.GetElementType() : genericArguments[0];
-             var elementValuesTypeCode = Type.GetTypeCode(elementType);
-             if (elementValuesTypeCode != TypeCode.Object) {
-                 return;
-             }
-             foreach (var value in listValues) {
-                 Dispose(value);
-             }
-         }
-     }
+        if (obj is System.Collections.IDictionary objDictionary)
+        {
+            //This extra code tests to not call "Dispose" for a Dictionary<something, double>()
+            //for all values as "double" and alike doesn't support interface "IDisposable"
+            var valuesType = objType.GetGenericArguments()[1];
+            var elementValuesTypeCode = Type.GetTypeCode(valuesType);
+            if (elementValuesTypeCode != TypeCode.Object)
+            {
+                return;
+            }
+            foreach (var value in objDictionary.Values)
+            {
+                Dispose(value);
+            }
+        }
+        else if (obj is System.Collections.IEnumerable listValues)
+        {
+            //This extra code tests to not call "Dispose" for a List<int>()
+            //for all keys as "int" and alike doesn't support interface "IDisposable"
+            var elementType = objType.IsArray ? objType.GetElementType() : genericArguments[0];
+            var elementValuesTypeCode = Type.GetTypeCode(elementType);
+            if (elementValuesTypeCode != TypeCode.Object)
+            {
+                return;
+            }
+            foreach (var value in listValues)
+            {
+                Dispose(value);
+            }
+        }
+    }
 }
-
 
 // Big endian streams are not yet available in dotnet :'(
 // https://github.com/dotnet/runtime/issues/26904
 
-class StreamUnderflowException: System.Exception {
-    public StreamUnderflowException() {
-    }
+class StreamUnderflowException : System.Exception
+{
+    public StreamUnderflowException() { }
 }
 
 static class BigEndianStreamExtensions
@@ -391,10 +480,10 @@ static class BigEndianStreamExtensions
     {
         int bytesToWrite = 8;
 #if NET8_0_OR_GREATER
-         Span<byte> buffer = stackalloc byte[bytesToWrite];
- #else
-         byte[] buffer = new byte[bytesToWrite];
- #endif
+        Span<byte> buffer = stackalloc byte[bytesToWrite];
+#else
+        byte[] buffer = new byte[bytesToWrite];
+#endif
         var posByte = bytesToWrite;
         while (posByte != 0)
         {
@@ -410,11 +499,12 @@ static class BigEndianStreamExtensions
 #endif
     }
 
-    public static uint ReadUint32(this Stream stream, int bytesToRead = 4) {
+    public static uint ReadUint32(this Stream stream, int bytesToRead = 4)
+    {
         CheckRemaining(stream, bytesToRead);
 #if NET8_0_OR_GREATER
-         Span<byte> buffer = stackalloc byte[bytesToRead];
-         stream.Read(buffer);
+        Span<byte> buffer = stackalloc byte[bytesToRead];
+        stream.Read(buffer);
 #else
         byte[] buffer = new byte[bytesToRead];
         stream.Read(buffer, 0, bytesToRead);
@@ -425,19 +515,20 @@ static class BigEndianStreamExtensions
         while (posByte != 0)
         {
             posByte--;
-            result |= buffer[posByte]*digitMultiplier;
+            result |= buffer[posByte] * digitMultiplier;
             digitMultiplier <<= 8;
         }
 
         return result;
     }
 
-    public static ulong ReadUInt64(this Stream stream) {
+    public static ulong ReadUInt64(this Stream stream)
+    {
         int bytesToRead = 8;
         CheckRemaining(stream, bytesToRead);
 #if NET8_0_OR_GREATER
-         Span<byte> buffer = stackalloc byte[bytesToRead];
-         stream.Read(buffer);
+        Span<byte> buffer = stackalloc byte[bytesToRead];
+        stream.Read(buffer);
 #else
         byte[] buffer = new byte[bytesToRead];
         stream.Read(buffer, 0, bytesToRead);
@@ -448,44 +539,54 @@ static class BigEndianStreamExtensions
         while (posByte != 0)
         {
             posByte--;
-            result |= buffer[posByte]*digitMultiplier;
+            result |= buffer[posByte] * digitMultiplier;
             digitMultiplier <<= 8;
         }
 
         return result;
     }
 
-    public static void CheckRemaining(this Stream stream, int length) {
-        if (stream.Length - stream.Position < length) {
+    public static void CheckRemaining(this Stream stream, int length)
+    {
+        if (stream.Length - stream.Position < length)
+        {
             throw new StreamUnderflowException();
         }
     }
 
-    public static void ForEach<T>(this T[] items, Action<T> action){
-        foreach (var item in items) {
+    public static void ForEach<T>(this T[] items, Action<T> action)
+    {
+        foreach (var item in items)
+        {
             action(item);
         }
     }
 }
 
-class BigEndianStream {
+class BigEndianStream
+{
     Stream stream;
-    public BigEndianStream(Stream stream) {
+
+    public BigEndianStream(Stream stream)
+    {
         this.stream = stream;
     }
 
     public Stream InnerStream => stream;
 
-    public bool HasRemaining() {
+    public bool HasRemaining()
+    {
         return (stream.Length - Position) > 0;
     }
 
-    public long Position {
+    public long Position
+    {
         get => stream.Position;
         set => stream.Position = value;
     }
 
-    public void WriteBytes(byte[] buffer) {
+    public void WriteBytes(byte[] buffer)
+    {
 #if NET8_0_OR_GREATER
         stream.Write(buffer);
 #else
@@ -494,25 +595,34 @@ class BigEndianStream {
     }
 
     public void WriteByte(byte value) => stream.WriteInt32(value, bytesToWrite: 1);
+
     public void WriteSByte(sbyte value) => stream.WriteInt32(value, bytesToWrite: 1);
 
     public void WriteUShort(ushort value) => stream.WriteInt32(value, bytesToWrite: 2);
+
     public void WriteShort(short value) => stream.WriteInt32(value, bytesToWrite: 2);
 
     public void WriteUInt(uint value) => stream.WriteInt32((int)value);
+
     public void WriteInt(int value) => stream.WriteInt32(value);
 
     public void WriteULong(ulong value) => stream.WriteInt64((long)value);
+
     public void WriteLong(long value) => stream.WriteInt64(value);
 
-    public void WriteFloat(float value) {
-        unsafe {
+    public void WriteFloat(float value)
+    {
+        unsafe
+        {
             WriteInt(*((int*)&value));
         }
     }
-    public void WriteDouble(double value) => stream.WriteInt64(BitConverter.DoubleToInt64Bits(value));
 
-    public byte[] ReadBytes(int length) {
+    public void WriteDouble(double value) =>
+        stream.WriteInt64(BitConverter.DoubleToInt64Bits(value));
+
+    public byte[] ReadBytes(int length)
+    {
         stream.CheckRemaining(length);
         byte[] result = new byte[length];
         stream.Read(result, 0, length);
@@ -520,192 +630,254 @@ class BigEndianStream {
     }
 
     public byte ReadByte() => (byte)stream.ReadUint32(bytesToRead: 1);
+
     public ushort ReadUShort() => (ushort)stream.ReadUint32(bytesToRead: 2);
+
     public uint ReadUInt() => (uint)stream.ReadUint32(bytesToRead: 4);
+
     public ulong ReadULong() => stream.ReadUInt64();
 
     public sbyte ReadSByte() => (sbyte)ReadByte();
+
     public short ReadShort() => (short)ReadUShort();
+
     public int ReadInt() => (int)ReadUInt();
 
-    public float ReadFloat() {
-        unsafe {
+    public float ReadFloat()
+    {
+        unsafe
+        {
             int value = ReadInt();
             return *((float*)&value);
         }
     }
 
     public long ReadLong() => (long)ReadULong();
+
     public double ReadDouble() => BitConverter.Int64BitsToDouble(ReadLong());
 }
 
 // Contains loading, initialization code,
 // and the FFI Function declarations in a com.sun.jna.Library.
 
-
 // This is an implementation detail that will be called internally by the public API.
 #if NET8_0_OR_GREATER
-static partial class _UniFFILib {
+static partial class _UniFFILib
+{
 #else
-static class _UniFFILib {
+static class _UniFFILib
+{
 #endif
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void UniffiRustFutureContinuationCallback(
-        ulong @data,sbyte @pollResult
-    );
+    public delegate void UniffiRustFutureContinuationCallback(ulong @data, sbyte @pollResult);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void UniffiForeignFutureDroppedCallback(
-        ulong @handle
-    );
+    public delegate void UniffiForeignFutureDroppedCallback(ulong @handle);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void UniffiCallbackInterfaceFree(
-        ulong @handle
-    );
+    public delegate void UniffiCallbackInterfaceFree(ulong @handle);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate ulong UniffiCallbackInterfaceClone(
-        ulong @handle
-    );
+    public delegate ulong UniffiCallbackInterfaceClone(ulong @handle);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureDroppedCallbackStruct
     {
         public ulong @handle;
         public IntPtr @free;
     }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultU8
     {
         public byte @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteU8(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultU8 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultU8 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultI8
     {
         public sbyte @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteI8(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultI8 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultI8 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultU16
     {
         public ushort @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteU16(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultU16 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultU16 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultI16
     {
         public short @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteI16(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultI16 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultI16 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultU32
     {
         public uint @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteU32(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultU32 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultU32 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultI32
     {
         public int @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteI32(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultI32 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultI32 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultU64
     {
         public ulong @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteU64(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultU64 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultU64 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultI64
     {
         public long @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteI64(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultI64 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultI64 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultF32
     {
         public float @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteF32(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultF32 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultF32 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultF64
     {
         public double @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteF64(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultF64 @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultF64 @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultRustBuffer
     {
         public RustBuffer @returnValue;
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteRustBuffer(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultRustBuffer @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultRustBuffer @result
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiForeignFutureResultVoid
     {
         public UniffiRustCallStatus @callStatus;
     }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiForeignFutureCompleteVoid(
-        ulong @callbackData,_UniFFILib.UniffiForeignFutureResultVoid @result
+        ulong @callbackData,
+        _UniFFILib.UniffiForeignFutureResultVoid @result
     );
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiCallbackInterfaceEmbeddingFunctionMethod0(
-        ulong @uniffiHandle,IntPtr /*uint*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
+        ulong @uniffiHandle,
+        IntPtr /*uint*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiCallbackInterfaceEmbeddingFunctionMethod1(
-        ulong @uniffiHandle,RustBuffer @inputs,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
+        ulong @uniffiHandle,
+        RustBuffer @inputs,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiCallbackInterfaceEmbeddingFunctionMethod2(
-        ulong @uniffiHandle,RustBuffer @query,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void UniffiCallbackInterfaceCustomRerankerMethod0(
-        ulong @uniffiHandle,RustBuffer @query,RustBuffer @candidates,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiVTableCallbackInterfaceEmbeddingFunction
     {
@@ -715,6 +887,7 @@ static class _UniFFILib {
         public IntPtr @computeSourceEmbeddings;
         public IntPtr @computeQueryEmbeddings;
     }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiVTableCallbackInterfaceCustomReranker
     {
@@ -722,219 +895,17 @@ static class _UniFFILib {
         public IntPtr @uniffiClone;
         public IntPtr @rerank;
     }
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 
-    static _UniFFILib() {
+    static _UniFFILib()
+    {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
-        
+
         UniffiCallbackInterfaceCustomReranker.Register();
         UniffiCallbackInterfaceEmbeddingFunction.Register();
-        }
+    }
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -942,10 +913,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_connection(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_connection(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -953,10 +926,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_connection(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_connection(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -964,10 +939,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_create_empty_table(ulong @ptr,RustBuffer @name,RustBuffer @schema
+    ulong uniffi_lancedb_uniffi_fn_method_connection_create_empty_table(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @schema
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -975,10 +953,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_create_empty_table_with_embeddings(ulong @ptr,RustBuffer @name,RustBuffer @schema,RustBuffer @embeddings
+    ulong uniffi_lancedb_uniffi_fn_method_connection_create_empty_table_with_embeddings(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @schema,
+        RustBuffer @embeddings
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -986,10 +968,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_create_table(ulong @ptr,RustBuffer @name,RustBuffer @schema,RustBuffer @rowsJson
+    ulong uniffi_lancedb_uniffi_fn_method_connection_create_table(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @schema,
+        RustBuffer @rowsJson
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -997,10 +983,15 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_create_table_with_embeddings(ulong @ptr,RustBuffer @name,RustBuffer @schema,RustBuffer @rowsJson,RustBuffer @embeddings
+    ulong uniffi_lancedb_uniffi_fn_method_connection_create_table_with_embeddings(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @schema,
+        RustBuffer @rowsJson,
+        RustBuffer @embeddings
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1008,10 +999,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_drop_all_tables(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_connection_drop_all_tables(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1019,10 +1009,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_drop_table(ulong @ptr,RustBuffer @name
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_connection_drop_table(ulong @ptr, RustBuffer @name);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1030,10 +1019,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_embedding_registry(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_method_connection_embedding_registry(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1041,10 +1032,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_open_table(ulong @ptr,RustBuffer @name
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_connection_open_table(ulong @ptr, RustBuffer @name);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1052,10 +1042,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_open_table_with_options(ulong @ptr,RustBuffer @name,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_connection_open_table_with_options(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1063,10 +1056,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_rename_table(ulong @ptr,RustBuffer @oldName,RustBuffer @newName
+    ulong uniffi_lancedb_uniffi_fn_method_connection_rename_table(
+        ulong @ptr,
+        RustBuffer @oldName,
+        RustBuffer @newName
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1074,10 +1070,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_connection_table_names(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_connection_table_names(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1085,10 +1080,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_connection_uri(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_connection_uri(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1096,10 +1093,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_embeddingfunction(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_embeddingfunction(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1107,10 +1106,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_embeddingfunction(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_embeddingfunction(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1118,10 +1119,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_init_callback_vtable_embeddingfunction(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction*/ @vtable
+    void uniffi_lancedb_uniffi_fn_init_callback_vtable_embeddingfunction(
+        IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction*/
+        @vtable
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1129,10 +1132,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     uint uniffi_lancedb_uniffi_fn_method_embeddingfunction_dimension(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    uint uniffi_lancedb_uniffi_fn_method_embeddingfunction_dimension(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1140,10 +1145,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_source_embeddings(ulong @ptr,RustBuffer @inputs,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_source_embeddings(
+        ulong @ptr,
+        RustBuffer @inputs,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1151,10 +1159,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_query_embeddings(ulong @ptr,RustBuffer @query,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_query_embeddings(
+        ulong @ptr,
+        RustBuffer @query,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1162,10 +1173,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_embeddingregistry(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_embeddingregistry(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1173,10 +1186,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_embeddingregistry(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_embeddingregistry(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1184,10 +1199,11 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_constructor_embeddingregistry_new(ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_constructor_embeddingregistry_new(
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1195,10 +1211,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingregistry_functions(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_embeddingregistry_functions(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1206,10 +1224,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register(ulong @ptr,RustBuffer @name,ulong @function,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register(
+        ulong @ptr,
+        RustBuffer @name,
+        ulong @function,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1217,10 +1239,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_bedrock(ulong @ptr,RustBuffer @name,RustBuffer @config
+    ulong uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_bedrock(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1228,10 +1253,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_cohere(ulong @ptr,RustBuffer @name,RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_cohere(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1239,10 +1268,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_gemini(ulong @ptr,RustBuffer @name,RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_gemini(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1250,10 +1283,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_ibm_watsonx(ulong @ptr,RustBuffer @name,RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_ibm_watsonx(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1261,10 +1298,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_openai(ulong @ptr,RustBuffer @name,RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_openai(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1272,10 +1313,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_sentence_transformers(ulong @ptr,RustBuffer @name,RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_sentence_transformers(
+        ulong @ptr,
+        RustBuffer @name,
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1283,10 +1328,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_customreranker(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_customreranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1294,10 +1341,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_customreranker(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_customreranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1305,10 +1354,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceCustomReranker*/ @vtable
+    void uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(
+        IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceCustomReranker*/
+        @vtable
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1316,10 +1367,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_customreranker_rerank(ulong @ptr,RustBuffer @query,RustBuffer @candidates,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_customreranker_rerank(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1327,10 +1382,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_reranker(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_reranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1338,10 +1395,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_reranker(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_reranker(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1349,10 +1408,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(RustBuffer @config,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(
+        RustBuffer @config,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1360,10 +1421,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_constructor_reranker_custom(ulong @reranker,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_custom(
+        ulong @reranker,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1371,10 +1434,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(RustBuffer @weight,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(
+        RustBuffer @weight,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1382,10 +1447,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(RustBuffer @k,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(
+        RustBuffer @k,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1393,10 +1460,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_clone_table(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_clone_table(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1404,10 +1473,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_lancedb_uniffi_fn_free_table(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void uniffi_lancedb_uniffi_fn_free_table(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1415,10 +1486,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_add(ulong @ptr,RustBuffer @rowsJson
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_add(ulong @ptr, RustBuffer @rowsJson);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1426,10 +1496,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_add_columns(ulong @ptr,RustBuffer @columns
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_add_columns(ulong @ptr, RustBuffer @columns);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1437,10 +1506,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_add_with_options(ulong @ptr,RustBuffer @rowsJson,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_add_with_options(
+        ulong @ptr,
+        RustBuffer @rowsJson,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1448,10 +1520,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_checkout(ulong @ptr,ulong @version
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_checkout(ulong @ptr, ulong @version);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1459,10 +1530,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_checkout_latest(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_checkout_latest(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1470,10 +1540,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_checkpoint_rte(ulong @ptr,RustBuffer @timeoutMillis
+    ulong uniffi_lancedb_uniffi_fn_method_table_checkpoint_rte(
+        ulong @ptr,
+        RustBuffer @timeoutMillis
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1481,10 +1553,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_close_rte_writers(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_close_rte_writers(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1492,10 +1563,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_compact_rte(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_compact_rte(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1503,10 +1573,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_count_rows(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_count_rows(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1514,10 +1583,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_count_rows_with_filter(ulong @ptr,RustBuffer @filter
+    ulong uniffi_lancedb_uniffi_fn_method_table_count_rows_with_filter(
+        ulong @ptr,
+        RustBuffer @filter
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1525,10 +1596,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_create_index(ulong @ptr,RustBuffer @columns,RustBuffer @index
+    ulong uniffi_lancedb_uniffi_fn_method_table_create_index(
+        ulong @ptr,
+        RustBuffer @columns,
+        RustBuffer @index
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1536,10 +1610,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_create_index_with_options(ulong @ptr,RustBuffer @columns,RustBuffer @index,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_create_index_with_options(
+        ulong @ptr,
+        RustBuffer @columns,
+        RustBuffer @index,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1547,10 +1625,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_delete(ulong @ptr,RustBuffer @predicate
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_delete(ulong @ptr, RustBuffer @predicate);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1558,10 +1635,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_disable_rte(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_disable_rte(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1569,10 +1645,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_drop_columns(ulong @ptr,RustBuffer @columns
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_drop_columns(ulong @ptr, RustBuffer @columns);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1580,10 +1655,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_drop_index(ulong @ptr,RustBuffer @name
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_drop_index(ulong @ptr, RustBuffer @name);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1591,10 +1665,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_embedding_registry(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    ulong uniffi_lancedb_uniffi_fn_method_table_embedding_registry(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1602,10 +1678,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_enable_rte(ulong @ptr,RustBuffer @spec
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_enable_rte(ulong @ptr, RustBuffer @spec);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1613,10 +1688,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_flush_rte(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_flush_rte(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1624,10 +1698,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search(ulong @ptr,RustBuffer @query
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search(ulong @ptr, RustBuffer @query);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1635,10 +1708,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(ulong @ptr,RustBuffer @query,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1646,10 +1722,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_get_rte_spec(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_get_rte_spec(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1657,10 +1732,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_get_rte_stats(ulong @ptr,sbyte @includeSstableRows
+    ulong uniffi_lancedb_uniffi_fn_method_table_get_rte_stats(
+        ulong @ptr,
+        sbyte @includeSstableRows
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1668,10 +1745,14 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_hybrid_search(ulong @ptr,RustBuffer @query,RustBuffer @vector,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_hybrid_search(
+        ulong @ptr,
+        RustBuffer @query,
+        RustBuffer @vector,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1679,10 +1760,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_list_indices(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_list_indices(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1690,10 +1770,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_merge_insert(ulong @ptr,RustBuffer @rowsJson,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_merge_insert(
+        ulong @ptr,
+        RustBuffer @rowsJson,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1701,10 +1784,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_method_table_name(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_method_table_name(
+        ulong @ptr,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1712,10 +1797,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_query(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_query(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1723,10 +1807,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_query_with_options(ulong @ptr,RustBuffer @options
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_query_with_options(ulong @ptr, RustBuffer @options);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1734,10 +1817,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_schema(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_schema(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1745,10 +1827,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_set_unenforced_primary_key(ulong @ptr,RustBuffer @columns
+    ulong uniffi_lancedb_uniffi_fn_method_table_set_unenforced_primary_key(
+        ulong @ptr,
+        RustBuffer @columns
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1756,10 +1840,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_update(ulong @ptr,RustBuffer @columns
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_update(ulong @ptr, RustBuffer @columns);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1767,10 +1850,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_update_with_options(ulong @ptr,RustBuffer @columns,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_update_with_options(
+        ulong @ptr,
+        RustBuffer @columns,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1778,10 +1864,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_vector_search(ulong @ptr,RustBuffer @vector
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_vector_search(ulong @ptr, RustBuffer @vector);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1789,10 +1874,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_vector_search_with_options(ulong @ptr,RustBuffer @vector,RustBuffer @options
+    ulong uniffi_lancedb_uniffi_fn_method_table_vector_search_with_options(
+        ulong @ptr,
+        RustBuffer @vector,
+        RustBuffer @options
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1800,10 +1888,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_method_table_version(ulong @ptr
-    );
+    ulong uniffi_lancedb_uniffi_fn_method_table_version(ulong @ptr);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1811,10 +1898,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_func_connect(RustBuffer @uri
-    );
+    ulong uniffi_lancedb_uniffi_fn_func_connect(RustBuffer @uri);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1822,10 +1908,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong uniffi_lancedb_uniffi_fn_func_connect_with_options(RustBuffer @uri,RustBuffer @options
-    );
+    ulong uniffi_lancedb_uniffi_fn_func_connect_with_options(RustBuffer @uri, RustBuffer @options);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1833,10 +1918,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_lancedb_uniffi_fn_func_merge_insert_upsert_options(RustBuffer @on,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer uniffi_lancedb_uniffi_fn_func_merge_insert_upsert_options(
+        RustBuffer @on,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1844,10 +1931,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer ffi_lancedb_uniffi_rustbuffer_alloc(ulong @size,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer ffi_lancedb_uniffi_rustbuffer_alloc(
+        ulong @size,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1855,10 +1944,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer ffi_lancedb_uniffi_rustbuffer_from_bytes(ForeignBytes @bytes,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer ffi_lancedb_uniffi_rustbuffer_from_bytes(
+        ForeignBytes @bytes,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1866,10 +1957,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rustbuffer_free(RustBuffer @buf,ref UniffiRustCallStatus _uniffi_out_err
+    void ffi_lancedb_uniffi_rustbuffer_free(
+        RustBuffer @buf,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1877,10 +1970,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer ffi_lancedb_uniffi_rustbuffer_reserve(RustBuffer @buf,ulong @additional,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer ffi_lancedb_uniffi_rustbuffer_reserve(
+        RustBuffer @buf,
+        ulong @additional,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1888,10 +1984,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_u8(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_u8(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1899,10 +1998,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_u8(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_u8(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1910,10 +2008,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_u8(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_u8(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1921,10 +2018,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     byte ffi_lancedb_uniffi_rust_future_complete_u8(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    byte ffi_lancedb_uniffi_rust_future_complete_u8(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1932,10 +2031,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_i8(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_i8(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1943,10 +2045,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_i8(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_i8(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1954,10 +2055,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_i8(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_i8(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1965,10 +2065,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     sbyte ffi_lancedb_uniffi_rust_future_complete_i8(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    sbyte ffi_lancedb_uniffi_rust_future_complete_i8(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1976,10 +2078,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_u16(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_u16(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1987,10 +2092,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_u16(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_u16(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -1998,10 +2102,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_u16(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_u16(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2009,10 +2112,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort ffi_lancedb_uniffi_rust_future_complete_u16(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ushort ffi_lancedb_uniffi_rust_future_complete_u16(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2020,10 +2125,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_i16(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_i16(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2031,10 +2139,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_i16(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_i16(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2042,10 +2149,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_i16(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_i16(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2053,10 +2159,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     short ffi_lancedb_uniffi_rust_future_complete_i16(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    short ffi_lancedb_uniffi_rust_future_complete_i16(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2064,10 +2172,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_u32(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_u32(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2075,10 +2186,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_u32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_u32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2086,10 +2196,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_u32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_u32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2097,10 +2206,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     uint ffi_lancedb_uniffi_rust_future_complete_u32(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    uint ffi_lancedb_uniffi_rust_future_complete_u32(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2108,10 +2219,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_i32(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_i32(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2119,10 +2233,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_i32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_i32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2130,10 +2243,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_i32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_i32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2141,10 +2253,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     int ffi_lancedb_uniffi_rust_future_complete_i32(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    int ffi_lancedb_uniffi_rust_future_complete_i32(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2152,10 +2266,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_u64(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_u64(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2163,10 +2280,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_u64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_u64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2174,10 +2290,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_u64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_u64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2185,10 +2300,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ulong ffi_lancedb_uniffi_rust_future_complete_u64(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    ulong ffi_lancedb_uniffi_rust_future_complete_u64(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2196,10 +2313,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_i64(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_i64(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2207,10 +2327,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_i64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_i64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2218,10 +2337,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_i64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_i64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2229,10 +2347,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     long ffi_lancedb_uniffi_rust_future_complete_i64(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    long ffi_lancedb_uniffi_rust_future_complete_i64(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2240,10 +2360,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_f32(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_f32(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2251,10 +2374,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_f32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_f32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2262,10 +2384,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_f32(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_f32(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2273,10 +2394,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     float ffi_lancedb_uniffi_rust_future_complete_f32(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    float ffi_lancedb_uniffi_rust_future_complete_f32(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2284,10 +2407,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_f64(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_f64(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2295,10 +2421,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_f64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_f64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2306,10 +2431,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_f64(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_f64(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2317,10 +2441,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     double ffi_lancedb_uniffi_rust_future_complete_f64(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    double ffi_lancedb_uniffi_rust_future_complete_f64(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2328,10 +2454,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_rust_buffer(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2339,10 +2468,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_rust_buffer(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_rust_buffer(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2350,10 +2478,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_rust_buffer(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_rust_buffer(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2361,10 +2488,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer ffi_lancedb_uniffi_rust_future_complete_rust_buffer(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    RustBuffer ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2372,10 +2501,13 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_poll_void(ulong @handle,IntPtr @callback,ulong @callbackData
+    void ffi_lancedb_uniffi_rust_future_poll_void(
+        ulong @handle,
+        IntPtr @callback,
+        ulong @callbackData
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2383,10 +2515,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_cancel_void(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_cancel_void(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2394,10 +2525,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_free_void(ulong @handle
-    );
+    void ffi_lancedb_uniffi_rust_future_free_void(ulong @handle);
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2405,10 +2535,12 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void ffi_lancedb_uniffi_rust_future_complete_void(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    void ffi_lancedb_uniffi_rust_future_complete_void(
+        ulong @handle,
+        ref UniffiRustCallStatus _uniffi_out_err
     );
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2416,10 +2548,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_func_connect(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_func_connect();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2427,10 +2558,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_func_connect_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_func_connect_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2438,10 +2568,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2449,10 +2578,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2460,10 +2588,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2471,10 +2598,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_create_table(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_create_table();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2482,10 +2608,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2493,10 +2618,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2504,10 +2628,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_drop_table(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_drop_table();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2515,10 +2638,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2526,10 +2648,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_open_table(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_open_table();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2537,10 +2658,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2548,10 +2668,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_rename_table(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_rename_table();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2559,10 +2678,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_table_names(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_table_names();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2570,10 +2688,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_connection_uri(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_connection_uri();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2581,10 +2698,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2592,10 +2708,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2603,10 +2718,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2614,10 +2728,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2625,10 +2738,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2636,10 +2748,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2647,10 +2758,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2658,10 +2768,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2669,10 +2778,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2680,10 +2788,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2691,10 +2798,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2702,10 +2808,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_customreranker_rerank(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_customreranker_rerank();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2713,10 +2818,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_add(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_add();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2724,10 +2828,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_add_columns(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_add_columns();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2735,10 +2838,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_add_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_add_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2746,10 +2848,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_checkout(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_checkout();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2757,10 +2858,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_checkout_latest(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_checkout_latest();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2768,10 +2868,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_checkpoint_rte(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_checkpoint_rte();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2779,10 +2878,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2790,10 +2888,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_compact_rte(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_compact_rte();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2801,10 +2898,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_count_rows(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_count_rows();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2812,10 +2908,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2823,10 +2918,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_create_index(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_create_index();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2834,10 +2928,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2845,10 +2938,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_delete(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_delete();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2856,10 +2948,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_disable_rte(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_disable_rte();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2867,10 +2958,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_drop_columns(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_drop_columns();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2878,10 +2968,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_drop_index(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_drop_index();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2889,10 +2978,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_embedding_registry(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_embedding_registry();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2900,10 +2988,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_enable_rte(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_enable_rte();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2911,10 +2998,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_flush_rte(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_flush_rte();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2922,10 +3008,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2933,10 +3018,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2944,10 +3028,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_get_rte_spec(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_get_rte_spec();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2955,10 +3038,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_get_rte_stats(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_get_rte_stats();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2966,10 +3048,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_hybrid_search(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_hybrid_search();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2977,10 +3058,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_list_indices(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_list_indices();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2988,10 +3068,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_merge_insert(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_merge_insert();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -2999,10 +3078,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_name(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_name();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3010,10 +3088,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_query(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_query();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3021,10 +3098,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_query_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_query_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3032,10 +3108,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_schema(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_schema();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3043,10 +3118,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3054,10 +3128,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_update(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_update();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3065,10 +3138,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_update_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_update_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3076,10 +3148,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_vector_search(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_vector_search();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3087,10 +3158,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3098,10 +3168,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_method_table_version(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_method_table_version();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3109,10 +3178,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3120,10 +3188,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3131,10 +3198,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_custom(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_custom();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3142,10 +3208,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3153,10 +3218,9 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf(
-    );
+    ushort uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf();
 
-    #if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
     [LibraryImport("lancedb_uniffi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static partial
@@ -3164,424 +3228,665 @@ static class _UniFFILib {
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     uint ffi_lancedb_uniffi_uniffi_contract_version(
-    );
-
-    
+    uint ffi_lancedb_uniffi_uniffi_contract_version();
 
-    static void uniffiCheckContractApiVersion() {
+    static void uniffiCheckContractApiVersion()
+    {
         var scaffolding_contract_version = _UniFFILib.ffi_lancedb_uniffi_uniffi_contract_version();
-        if (30 != scaffolding_contract_version) {
-            throw new UniffiContractVersionException($"LanceDb.Interop: uniffi bindings expected version `30`, library returned `{scaffolding_contract_version}`");
+        if (30 != scaffolding_contract_version)
+        {
+            throw new UniffiContractVersionException(
+                $"LanceDb.Interop: uniffi bindings expected version `30`, library returned `{scaffolding_contract_version}`"
+            );
         }
     }
-    static void uniffiCheckApiChecksums() {
+
+    static void uniffiCheckApiChecksums()
+    {
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_func_connect();
-            if (checksum != 9805) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_connect` checksum `9805`, library returned `{checksum}`");
+            if (checksum != 9805)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_connect` checksum `9805`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_func_connect_with_options();
-            if (checksum != 22052) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_connect_with_options` checksum `22052`, library returned `{checksum}`");
+            if (checksum != 22052)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_connect_with_options` checksum `22052`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options();
-            if (checksum != 36429) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options` checksum `36429`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options();
+            if (checksum != 36429)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_func_merge_insert_upsert_options` checksum `36429`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table();
-            if (checksum != 8893) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table` checksum `8893`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table();
+            if (checksum != 8893)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table` checksum `8893`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings();
-            if (checksum != 63130) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings` checksum `63130`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings();
+            if (checksum != 63130)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_empty_table_with_embeddings` checksum `63130`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_table();
-            if (checksum != 19760) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_table` checksum `19760`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_table();
+            if (checksum != 19760)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_table` checksum `19760`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings();
-            if (checksum != 51555) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings` checksum `51555`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings();
+            if (checksum != 51555)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_create_table_with_embeddings` checksum `51555`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables();
-            if (checksum != 62699) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables` checksum `62699`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables();
+            if (checksum != 62699)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_drop_all_tables` checksum `62699`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_drop_table();
-            if (checksum != 59126) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_drop_table` checksum `59126`, library returned `{checksum}`");
+            if (checksum != 59126)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_drop_table` checksum `59126`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry();
-            if (checksum != 58829) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry` checksum `58829`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry();
+            if (checksum != 58829)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_embedding_registry` checksum `58829`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_open_table();
-            if (checksum != 41090) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_open_table` checksum `41090`, library returned `{checksum}`");
+            if (checksum != 41090)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_open_table` checksum `41090`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options();
-            if (checksum != 57071) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options` checksum `57071`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options();
+            if (checksum != 57071)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_open_table_with_options` checksum `57071`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_rename_table();
-            if (checksum != 6464) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_rename_table` checksum `6464`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_rename_table();
+            if (checksum != 6464)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_rename_table` checksum `6464`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_table_names();
-            if (checksum != 8088) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_table_names` checksum `8088`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_table_names();
+            if (checksum != 8088)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_table_names` checksum `8088`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_connection_uri();
-            if (checksum != 3886) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_uri` checksum `3886`, library returned `{checksum}`");
+            if (checksum != 3886)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_connection_uri` checksum `3886`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension();
-            if (checksum != 39162) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension` checksum `39162`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension();
+            if (checksum != 39162)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_dimension` checksum `39162`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings();
-            if (checksum != 47768) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings` checksum `47768`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings();
+            if (checksum != 47768)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_source_embeddings` checksum `47768`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings();
-            if (checksum != 1306) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings` checksum `1306`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings();
+            if (checksum != 1306)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingfunction_compute_query_embeddings` checksum `1306`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions();
-            if (checksum != 45825) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions` checksum `45825`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions();
+            if (checksum != 45825)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_functions` checksum `45825`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register();
-            if (checksum != 41996) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register` checksum `41996`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register();
+            if (checksum != 41996)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register` checksum `41996`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock();
-            if (checksum != 7617) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock` checksum `7617`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock();
+            if (checksum != 7617)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_bedrock` checksum `7617`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere();
-            if (checksum != 64010) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere` checksum `64010`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere();
+            if (checksum != 64010)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_cohere` checksum `64010`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini();
-            if (checksum != 49807) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini` checksum `49807`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini();
+            if (checksum != 49807)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_gemini` checksum `49807`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx();
-            if (checksum != 49735) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx` checksum `49735`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx();
+            if (checksum != 49735)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_ibm_watsonx` checksum `49735`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai();
-            if (checksum != 13482) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai` checksum `13482`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai();
+            if (checksum != 13482)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_openai` checksum `13482`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers();
-            if (checksum != 53367) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers` checksum `53367`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers();
+            if (checksum != 53367)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_embeddingregistry_register_sentence_transformers` checksum `53367`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_customreranker_rerank();
-            if (checksum != 21486) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_customreranker_rerank` checksum `21486`, library returned `{checksum}`");
+            if (checksum != 21486)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_customreranker_rerank` checksum `21486`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_add();
-            if (checksum != 23952) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add` checksum `23952`, library returned `{checksum}`");
+            if (checksum != 23952)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add` checksum `23952`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_add_columns();
-            if (checksum != 55536) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add_columns` checksum `55536`, library returned `{checksum}`");
+            if (checksum != 55536)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add_columns` checksum `55536`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_add_with_options();
-            if (checksum != 18410) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add_with_options` checksum `18410`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_add_with_options();
+            if (checksum != 18410)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_add_with_options` checksum `18410`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_checkout();
-            if (checksum != 15786) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkout` checksum `15786`, library returned `{checksum}`");
+            if (checksum != 15786)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkout` checksum `15786`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_checkout_latest();
-            if (checksum != 17414) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkout_latest` checksum `17414`, library returned `{checksum}`");
+            if (checksum != 17414)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkout_latest` checksum `17414`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_checkpoint_rte();
-            if (checksum != 34080) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkpoint_rte` checksum `34080`, library returned `{checksum}`");
+            if (checksum != 34080)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_checkpoint_rte` checksum `34080`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers();
-            if (checksum != 29067) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers` checksum `29067`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers();
+            if (checksum != 29067)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_close_rte_writers` checksum `29067`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_compact_rte();
-            if (checksum != 3119) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_compact_rte` checksum `3119`, library returned `{checksum}`");
+            if (checksum != 3119)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_compact_rte` checksum `3119`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_count_rows();
-            if (checksum != 61846) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_count_rows` checksum `61846`, library returned `{checksum}`");
+            if (checksum != 61846)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_count_rows` checksum `61846`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter();
-            if (checksum != 4323) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter` checksum `4323`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter();
+            if (checksum != 4323)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_count_rows_with_filter` checksum `4323`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_create_index();
-            if (checksum != 21835) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_create_index` checksum `21835`, library returned `{checksum}`");
+            if (checksum != 21835)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_create_index` checksum `21835`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options();
-            if (checksum != 33635) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options` checksum `33635`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options();
+            if (checksum != 33635)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_create_index_with_options` checksum `33635`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_delete();
-            if (checksum != 36975) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_delete` checksum `36975`, library returned `{checksum}`");
+            if (checksum != 36975)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_delete` checksum `36975`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_disable_rte();
-            if (checksum != 42031) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_disable_rte` checksum `42031`, library returned `{checksum}`");
+            if (checksum != 42031)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_disable_rte` checksum `42031`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_drop_columns();
-            if (checksum != 16884) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_drop_columns` checksum `16884`, library returned `{checksum}`");
+            if (checksum != 16884)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_drop_columns` checksum `16884`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_drop_index();
-            if (checksum != 64647) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_drop_index` checksum `64647`, library returned `{checksum}`");
+            if (checksum != 64647)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_drop_index` checksum `64647`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_embedding_registry();
-            if (checksum != 50067) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_embedding_registry` checksum `50067`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_embedding_registry();
+            if (checksum != 50067)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_embedding_registry` checksum `50067`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_enable_rte();
-            if (checksum != 32684) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_enable_rte` checksum `32684`, library returned `{checksum}`");
+            if (checksum != 32684)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_enable_rte` checksum `32684`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_flush_rte();
-            if (checksum != 58714) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_flush_rte` checksum `58714`, library returned `{checksum}`");
+            if (checksum != 58714)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_flush_rte` checksum `58714`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search();
-            if (checksum != 13789) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search` checksum `13789`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search();
+            if (checksum != 13789)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search` checksum `13789`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options();
-            if (checksum != 1296) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options` checksum `1296`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options();
+            if (checksum != 1296)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_full_text_search_with_options` checksum `1296`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_get_rte_spec();
-            if (checksum != 1393) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_get_rte_spec` checksum `1393`, library returned `{checksum}`");
+            if (checksum != 1393)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_get_rte_spec` checksum `1393`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_get_rte_stats();
-            if (checksum != 52576) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_get_rte_stats` checksum `52576`, library returned `{checksum}`");
+            if (checksum != 52576)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_get_rte_stats` checksum `52576`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_hybrid_search();
-            if (checksum != 31794) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_hybrid_search` checksum `31794`, library returned `{checksum}`");
+            if (checksum != 31794)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_hybrid_search` checksum `31794`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_list_indices();
-            if (checksum != 28508) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_list_indices` checksum `28508`, library returned `{checksum}`");
+            if (checksum != 28508)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_list_indices` checksum `28508`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_merge_insert();
-            if (checksum != 49016) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_merge_insert` checksum `49016`, library returned `{checksum}`");
+            if (checksum != 49016)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_merge_insert` checksum `49016`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_name();
-            if (checksum != 54837) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_name` checksum `54837`, library returned `{checksum}`");
+            if (checksum != 54837)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_name` checksum `54837`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_query();
-            if (checksum != 31561) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_query` checksum `31561`, library returned `{checksum}`");
+            if (checksum != 31561)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_query` checksum `31561`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_query_with_options();
-            if (checksum != 7347) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_query_with_options` checksum `7347`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_query_with_options();
+            if (checksum != 7347)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_query_with_options` checksum `7347`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_schema();
-            if (checksum != 38567) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_schema` checksum `38567`, library returned `{checksum}`");
+            if (checksum != 38567)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_schema` checksum `38567`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key();
-            if (checksum != 63260) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key` checksum `63260`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key();
+            if (checksum != 63260)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_set_unenforced_primary_key` checksum `63260`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_update();
-            if (checksum != 6259) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_update` checksum `6259`, library returned `{checksum}`");
+            if (checksum != 6259)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_update` checksum `6259`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_update_with_options();
-            if (checksum != 53291) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_update_with_options` checksum `53291`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_update_with_options();
+            if (checksum != 53291)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_update_with_options` checksum `53291`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_vector_search();
-            if (checksum != 59942) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_vector_search` checksum `59942`, library returned `{checksum}`");
+            if (checksum != 59942)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_vector_search` checksum `59942`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options();
-            if (checksum != 20256) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options` checksum `20256`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options();
+            if (checksum != 20256)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_vector_search_with_options` checksum `20256`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_version();
-            if (checksum != 53014) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_version` checksum `53014`, library returned `{checksum}`");
+            if (checksum != 53014)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_version` checksum `53014`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new();
-            if (checksum != 48910) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new` checksum `48910`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new();
+            if (checksum != 48910)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_embeddingregistry_new` checksum `48910`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere();
-            if (checksum != 7441) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere` checksum `7441`, library returned `{checksum}`");
+            if (checksum != 7441)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_cohere` checksum `7441`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_custom();
-            if (checksum != 29676) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_custom` checksum `29676`, library returned `{checksum}`");
+            if (checksum != 29676)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_custom` checksum `29676`, library returned `{checksum}`"
+                );
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination();
-            if (checksum != 30053) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination` checksum `30053`, library returned `{checksum}`");
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination();
+            if (checksum != 30053)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_linear_combination` checksum `30053`, library returned `{checksum}`"
+                );
             }
         }
         {
             var checksum = _UniFFILib.uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf();
-            if (checksum != 64191) {
-                throw new UniffiContractChecksumException($"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf` checksum `64191`, library returned `{checksum}`");
+            if (checksum != 64191)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_constructor_reranker_rrf` checksum `64191`, library returned `{checksum}`"
+                );
             }
         }
     }
@@ -3591,187 +3896,215 @@ static class _UniFFILib {
 
 #pragma warning disable 8625
 
-
-
-
-class FfiConverterUInt8: FfiConverter<byte, byte> {
+class FfiConverterUInt8 : FfiConverter<byte, byte>
+{
     public static FfiConverterUInt8 INSTANCE = new FfiConverterUInt8();
 
-    public override byte Lift(byte value) {
+    public override byte Lift(byte value)
+    {
         return value;
     }
 
-    public override byte Read(BigEndianStream stream) {
+    public override byte Read(BigEndianStream stream)
+    {
         return stream.ReadByte();
     }
 
-    public override byte Lower(byte value) {
+    public override byte Lower(byte value)
+    {
         return value;
     }
 
-    public override int AllocationSize(byte value) {
+    public override int AllocationSize(byte value)
+    {
         return 1;
     }
 
-    public override void Write(byte value, BigEndianStream stream) {
+    public override void Write(byte value, BigEndianStream stream)
+    {
         stream.WriteByte(value);
     }
 }
 
-
-
-class FfiConverterUInt16: FfiConverter<ushort, ushort> {
+class FfiConverterUInt16 : FfiConverter<ushort, ushort>
+{
     public static FfiConverterUInt16 INSTANCE = new FfiConverterUInt16();
 
-    public override ushort Lift(ushort value) {
+    public override ushort Lift(ushort value)
+    {
         return value;
     }
 
-    public override ushort Read(BigEndianStream stream) {
+    public override ushort Read(BigEndianStream stream)
+    {
         return stream.ReadUShort();
     }
 
-    public override ushort Lower(ushort value) {
+    public override ushort Lower(ushort value)
+    {
         return value;
     }
 
-    public override int AllocationSize(ushort value) {
+    public override int AllocationSize(ushort value)
+    {
         return 2;
     }
 
-    public override void Write(ushort value, BigEndianStream stream) {
+    public override void Write(ushort value, BigEndianStream stream)
+    {
         stream.WriteUShort(value);
     }
 }
 
-
-
-class FfiConverterUInt32: FfiConverter<uint, uint> {
+class FfiConverterUInt32 : FfiConverter<uint, uint>
+{
     public static FfiConverterUInt32 INSTANCE = new FfiConverterUInt32();
 
-    public override uint Lift(uint value) {
+    public override uint Lift(uint value)
+    {
         return value;
     }
 
-    public override uint Read(BigEndianStream stream) {
+    public override uint Read(BigEndianStream stream)
+    {
         return stream.ReadUInt();
     }
 
-    public override uint Lower(uint value) {
+    public override uint Lower(uint value)
+    {
         return value;
     }
 
-    public override int AllocationSize(uint value) {
+    public override int AllocationSize(uint value)
+    {
         return 4;
     }
 
-    public override void Write(uint value, BigEndianStream stream) {
+    public override void Write(uint value, BigEndianStream stream)
+    {
         stream.WriteUInt(value);
     }
 }
 
-
-
-class FfiConverterUInt64: FfiConverter<ulong, ulong> {
+class FfiConverterUInt64 : FfiConverter<ulong, ulong>
+{
     public static FfiConverterUInt64 INSTANCE = new FfiConverterUInt64();
 
-    public override ulong Lift(ulong value) {
+    public override ulong Lift(ulong value)
+    {
         return value;
     }
 
-    public override ulong Read(BigEndianStream stream) {
+    public override ulong Read(BigEndianStream stream)
+    {
         return stream.ReadULong();
     }
 
-    public override ulong Lower(ulong value) {
+    public override ulong Lower(ulong value)
+    {
         return value;
     }
 
-    public override int AllocationSize(ulong value) {
+    public override int AllocationSize(ulong value)
+    {
         return 8;
     }
 
-    public override void Write(ulong value, BigEndianStream stream) {
+    public override void Write(ulong value, BigEndianStream stream)
+    {
         stream.WriteULong(value);
     }
 }
 
-
-
-class FfiConverterFloat: FfiConverter<float, float> {
+class FfiConverterFloat : FfiConverter<float, float>
+{
     public static FfiConverterFloat INSTANCE = new FfiConverterFloat();
 
-    public override float Lift(float value) {
+    public override float Lift(float value)
+    {
         return value;
     }
 
-    public override float Read(BigEndianStream stream) {
+    public override float Read(BigEndianStream stream)
+    {
         return stream.ReadFloat();
     }
 
-    public override float Lower(float value) {
+    public override float Lower(float value)
+    {
         return value;
     }
 
-    public override int AllocationSize(float value) {
+    public override int AllocationSize(float value)
+    {
         return 4;
     }
 
-    public override void Write(float value, BigEndianStream stream) {
+    public override void Write(float value, BigEndianStream stream)
+    {
         stream.WriteFloat(value);
     }
 }
 
-
-
-class FfiConverterBoolean: FfiConverter<bool, sbyte> {
+class FfiConverterBoolean : FfiConverter<bool, sbyte>
+{
     public static FfiConverterBoolean INSTANCE = new FfiConverterBoolean();
 
-    public override bool Lift(sbyte value) {
+    public override bool Lift(sbyte value)
+    {
         return value != 0;
     }
 
-    public override bool Read(BigEndianStream stream) {
+    public override bool Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadSByte());
     }
 
-    public override sbyte Lower(bool value) {
+    public override sbyte Lower(bool value)
+    {
         return value ? (sbyte)1 : (sbyte)0;
     }
 
-    public override int AllocationSize(bool value) {
+    public override int AllocationSize(bool value)
+    {
         return (sbyte)1;
     }
 
-    public override void Write(bool value, BigEndianStream stream) {
+    public override void Write(bool value, BigEndianStream stream)
+    {
         stream.WriteSByte(Lower(value));
     }
 }
 
-
-
-class FfiConverterString: FfiConverter<string, RustBuffer> {
+class FfiConverterString : FfiConverter<string, RustBuffer>
+{
     public static FfiConverterString INSTANCE = new FfiConverterString();
 
     // Note: we don't inherit from FfiConverterRustBuffer, because we use a
     // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
     // store our length and avoid writing it out to the buffer.
-    public override string Lift(RustBuffer value) {
-        try {
+    public override string Lift(RustBuffer value)
+    {
+        try
+        {
             var bytes = value.AsStream().ReadBytes(Convert.ToInt32(value.len));
             return System.Text.Encoding.UTF8.GetString(bytes);
-        } finally {
+        }
+        finally
+        {
             RustBuffer.Free(value);
         }
     }
 
-    public override string Read(BigEndianStream stream) {
+    public override string Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
         var bytes = stream.ReadBytes(length);
         return System.Text.Encoding.UTF8.GetString(bytes);
     }
 
-    public override RustBuffer Lower(string value) {
+    public override RustBuffer Lower(string value)
+    {
         var bytes = System.Text.Encoding.UTF8.GetBytes(value);
         var rbuf = RustBuffer.Alloc(bytes.Length);
         rbuf.AsWriteableStream().WriteBytes(bytes);
@@ -3782,39 +4115,46 @@ class FfiConverterString: FfiConverter<string, RustBuffer> {
     // We aren't sure exactly how many bytes our string will be once it's UTF-8
     // encoded.  Allocate 3 bytes per unicode codepoint which will always be
     // enough.
-    public override int AllocationSize(string value) {
+    public override int AllocationSize(string value)
+    {
         const int sizeForLength = 4;
         var sizeForString = System.Text.Encoding.UTF8.GetByteCount(value);
         return sizeForLength + sizeForString;
     }
 
-    public override void Write(string value, BigEndianStream stream) {
+    public override void Write(string value, BigEndianStream stream)
+    {
         var bytes = System.Text.Encoding.UTF8.GetBytes(value);
         stream.WriteInt(bytes.Length);
         stream.WriteBytes(bytes);
     }
 }
 
-
-
 /// <summary>
 /// A connection to a LanceDB database.
 ///
 /// Created with [`crate::connect`] or [`crate::connect_with_options`].
 /// </summary>
-internal interface IConnection {
+internal interface IConnection
+{
     /// <summary>
     /// Creates a new, empty table with `schema`.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<Table> CreateEmptyTable(string @name, SchemaField[] @schema);
+
     /// <summary>
     /// Creates a new, empty table with `schema`, with one or more embedding columns
     /// computed from source columns as data is later added. See
     /// [`Connection::create_table_with_embeddings`] for how `embeddings` is interpreted.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    Task<Table> CreateEmptyTableWithEmbeddings(string @name, SchemaField[] @schema, EmbeddingColumn[] @embeddings);
+    Task<Table> CreateEmptyTableWithEmbeddings(
+        string @name,
+        SchemaField[] @schema,
+        EmbeddingColumn[] @embeddings
+    );
+
     /// <summary>
     /// Creates a new table with `schema`, populated with `rows_json`.
     ///
@@ -3824,6 +4164,7 @@ internal interface IConnection {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<Table> CreateTable(string @name, SchemaField[] @schema, string[] @rowsJson);
+
     /// <summary>
     /// Creates a new table with `schema`, populated with `rows_json`, computing one or more
     /// embedding columns from source columns as the data is written.
@@ -3835,17 +4176,25 @@ internal interface IConnection {
     /// returned table recompute this column automatically from the same source column.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    Task<Table> CreateTableWithEmbeddings(string @name, SchemaField[] @schema, string[] @rowsJson, EmbeddingColumn[] @embeddings);
+    Task<Table> CreateTableWithEmbeddings(
+        string @name,
+        SchemaField[] @schema,
+        string[] @rowsJson,
+        EmbeddingColumn[] @embeddings
+    );
+
     /// <summary>
     /// Drops every table in the database.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task DropAllTables();
+
     /// <summary>
     /// Drops a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task DropTable(string @name);
+
     /// <summary>
     /// Returns this connection's embedding registry, shared with every table it opens or
     /// creates. Register an [`crate::EmbeddingFunction`] with it before creating a table with
@@ -3853,59 +4202,79 @@ internal interface IConnection {
     /// [`Connection::create_empty_table_with_embeddings`].
     /// </summary>
     EmbeddingRegistry EmbeddingRegistry();
+
     /// <summary>
     /// Opens an existing table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<Table> OpenTable(string @name);
+
     /// <summary>
     /// Opens an existing table using custom open options.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<Table> OpenTableWithOptions(string @name, OpenTableOptions @options);
+
     /// <summary>
     /// Renames a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task RenameTable(string @oldName, string @newName);
+
     /// <summary>
     /// Lists the names of every table in the database.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> TableNames();
+
     /// <summary>
     /// Returns the URI this connection was opened with.
     /// </summary>
     string Uri();
 }
+
 /// <summary>
 /// A connection to a LanceDB database.
 ///
 /// Created with [`crate::connect`] or [`crate::connect_with_options`].
 /// </summary>
-internal class Connection : IConnection, IDisposable {
+internal class Connection : IConnection, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public Connection(ulong pointer) {
+    public Connection(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~Connection() {
+    ~Connection()
+    {
         Destroy();
     }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_connection(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_connection(this.pointer, ref status);
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_connection(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_connection(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
     public void Destroy()
@@ -3927,7 +4296,7 @@ internal class Connection : IConnection, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -3935,16 +4304,22 @@ internal class Connection : IConnection, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -3952,78 +4327,102 @@ internal class Connection : IConnection, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
     /// <summary>
     /// Creates a new, empty table with `schema`.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> CreateEmptyTable(string @name, SchemaField[] @schema) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_empty_table(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> CreateEmptyTable(string @name, SchemaField[] @schema)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_empty_table(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Creates a new, empty table with `schema`, with one or more embedding columns
     /// computed from source columns as data is later added. See
     /// [`Connection::create_table_with_embeddings`] for how `embeddings` is interpreted.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> CreateEmptyTableWithEmbeddings(string @name, SchemaField[] @schema, EmbeddingColumn[] @embeddings) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_empty_table_with_embeddings(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema), FfiConverterSequenceTypeEmbeddingColumn.INSTANCE.Lower(@embeddings));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> CreateEmptyTableWithEmbeddings(
+        string @name,
+        SchemaField[] @schema,
+        EmbeddingColumn[] @embeddings
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_empty_table_with_embeddings(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema),
+                    FfiConverterSequenceTypeEmbeddingColumn.INSTANCE.Lower(@embeddings)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Creates a new table with `schema`, populated with `rows_json`.
     ///
@@ -4032,27 +4431,36 @@ internal class Connection : IConnection, IDisposable {
     /// table with no rows (equivalent to [`Connection::create_empty_table`]).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> CreateTable(string @name, SchemaField[] @schema, string[] @rowsJson) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_table(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema), FfiConverterSequenceString.INSTANCE.Lower(@rowsJson));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> CreateTable(string @name, SchemaField[] @schema, string[] @rowsJson)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_table(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema),
+                    FfiConverterSequenceString.INSTANCE.Lower(@rowsJson)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Creates a new table with `schema`, populated with `rows_json`, computing one or more
     /// embedding columns from source columns as the data is written.
@@ -4064,219 +4472,302 @@ internal class Connection : IConnection, IDisposable {
     /// returned table recompute this column automatically from the same source column.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> CreateTableWithEmbeddings(string @name, SchemaField[] @schema, string[] @rowsJson, EmbeddingColumn[] @embeddings) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_table_with_embeddings(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema), FfiConverterSequenceString.INSTANCE.Lower(@rowsJson), FfiConverterSequenceTypeEmbeddingColumn.INSTANCE.Lower(@embeddings));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> CreateTableWithEmbeddings(
+        string @name,
+        SchemaField[] @schema,
+        string[] @rowsJson,
+        EmbeddingColumn[] @embeddings
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_create_table_with_embeddings(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@schema),
+                    FfiConverterSequenceString.INSTANCE.Lower(@rowsJson),
+                    FfiConverterSequenceTypeEmbeddingColumn.INSTANCE.Lower(@embeddings)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Drops every table in the database.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task DropAllTables() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_drop_all_tables(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task DropAllTables()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_drop_all_tables(
+                    thisPtr
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Drops a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task DropTable(string @name) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_drop_table(thisPtr, FfiConverterString.INSTANCE.Lower(@name));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task DropTable(string @name)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_drop_table(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns this connection's embedding registry, shared with every table it opens or
     /// creates. Register an [`crate::EmbeddingFunction`] with it before creating a table with
     /// [`Connection::create_table_with_embeddings`] or
     /// [`Connection::create_empty_table_with_embeddings`].
     /// </summary>
-    public EmbeddingRegistry EmbeddingRegistry() {
-        return CallWithPointer(thisPtr => FfiConverterTypeEmbeddingRegistry.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_embedding_registry(thisPtr,  ref _status)
-)));
+    public EmbeddingRegistry EmbeddingRegistry()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterTypeEmbeddingRegistry.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_embedding_registry(
+                            thisPtr,
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Opens an existing table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> OpenTable(string @name) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_open_table(thisPtr, FfiConverterString.INSTANCE.Lower(@name));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> OpenTable(string @name)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_open_table(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Opens an existing table using custom open options.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<Table> OpenTableWithOptions(string @name, OpenTableOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_open_table_with_options(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeOpenTableOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<Table> OpenTableWithOptions(string @name, OpenTableOptions @options)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_open_table_with_options(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterTypeOpenTableOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeTable.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Renames a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task RenameTable(string @oldName, string @newName) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_rename_table(thisPtr, FfiConverterString.INSTANCE.Lower(@oldName), FfiConverterString.INSTANCE.Lower(@newName));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task RenameTable(string @oldName, string @newName)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_rename_table(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@oldName),
+                    FfiConverterString.INSTANCE.Lower(@newName)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Lists the names of every table in the database.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> TableNames() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_table_names(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> TableNames()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_table_names(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns the URI this connection was opened with.
     /// </summary>
-    public string Uri() {
-        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_uri(thisPtr,  ref _status)
-)));
+    public string Uri()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterString.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_connection_uri(
+                            thisPtr,
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
-
-    
 }
-class FfiConverterTypeConnection: FfiConverter<Connection, ulong> {
+
+class FfiConverterTypeConnection : FfiConverter<Connection, ulong>
+{
     public static FfiConverterTypeConnection INSTANCE = new FfiConverterTypeConnection();
 
-
-    public override ulong Lower(Connection value) {
+    public override ulong Lower(Connection value)
+    {
         return value.CallWithPointer(thisPtr => thisPtr);
     }
 
-    public override Connection Lift(ulong value) {
+    public override Connection Lift(ulong value)
+    {
         return new Connection(value);
     }
 
-    public override Connection Read(BigEndianStream stream) {
+    public override Connection Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(Connection value) {
+    public override int AllocationSize(Connection value)
+    {
         return 8;
     }
 
-    public override void Write(Connection value, BigEndianStream stream) {
+    public override void Write(Connection value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
-
-
 
 /// <summary>
 /// A user-supplied reranker for hybrid search results.
@@ -4286,7 +4777,8 @@ class FfiConverterTypeConnection: FfiConverter<Connection, ulong> {
 /// of the vector and full-text candidates and returns one relevance score per candidate, in
 /// the same order; higher scores rank first.
 /// </summary>
-internal interface CustomReranker {
+internal interface CustomReranker
+{
     /// <summary>
     /// Scores `candidates` against the full-text `query`. Must return exactly one score per
     /// candidate.
@@ -4294,6 +4786,7 @@ internal interface CustomReranker {
     /// <exception cref="Exception"></exception>
     float[] Rerank(string @query, RerankCandidate[] @candidates);
 }
+
 /// <summary>
 /// A user-supplied reranker for hybrid search results.
 ///
@@ -4302,29 +4795,43 @@ internal interface CustomReranker {
 /// of the vector and full-text candidates and returns one relevance score per candidate, in
 /// the same order; higher scores rank first.
 /// </summary>
-internal class CustomRerankerImpl : CustomReranker, IDisposable {
+internal class CustomRerankerImpl : CustomReranker, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public CustomRerankerImpl(ulong pointer) {
+    public CustomRerankerImpl(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~CustomRerankerImpl() {
+    ~CustomRerankerImpl()
+    {
         Destroy();
     }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_customreranker(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_customreranker(this.pointer, ref status);
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_customreranker(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_customreranker(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
     public void Destroy()
@@ -4346,7 +4853,7 @@ internal class CustomRerankerImpl : CustomReranker, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -4354,16 +4861,22 @@ internal class CustomRerankerImpl : CustomReranker, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -4371,115 +4884,164 @@ internal class CustomRerankerImpl : CustomReranker, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
     /// <summary>
     /// Scores `candidates` against the full-text `query`. Must return exactly one score per
     /// candidate.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public float[] Rerank(string @query, RerankCandidate[] @candidates) {
-        return CallWithPointer(thisPtr => FfiConverterSequenceFloat.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_customreranker_rerank(thisPtr, FfiConverterString.INSTANCE.Lower(@query), FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lower(@candidates), ref _status)
-)));
+    public float[] Rerank(string @query, RerankCandidate[] @candidates)
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterSequenceFloat.INSTANCE.Lift(
+                _UniffiHelpers.RustCallWithError(
+                    FfiConverterTypeError.INSTANCE,
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_customreranker_rerank(
+                            thisPtr,
+                            FfiConverterString.INSTANCE.Lower(@query),
+                            FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lower(@candidates),
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
-
-    
 }
-class UniffiCallbackInterfaceCustomReranker {
-    static void Rerank(ulong @uniffiHandle,RustBuffer @query,RustBuffer @candidates,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
+
+class UniffiCallbackInterfaceCustomReranker
+{
+    static void Rerank(
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        RustBuffer @candidates,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    )
+    {
         var handle = @uniffiHandle;
-        try {
-            if (!FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
+        try
+        {
+            if (
+                !FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(
+                    handle,
+                    out var uniffiObject
+                )
+            )
+            {
                 throw new InternalException($"No callback in handlemap '{handle}'");
             }
-            var result =
-            uniffiObject.Rerank(
-                FfiConverterString.INSTANCE.Lift(@query), 
-                FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lift(@candidates));
-            unsafe {
+            var result = uniffiObject.Rerank(
+                FfiConverterString.INSTANCE.Lift(@query),
+                FfiConverterSequenceTypeRerankCandidate.INSTANCE.Lift(@candidates)
+            );
+            unsafe
+            {
                 *(RustBuffer*)uniffiOutReturn = FfiConverterSequenceFloat.INSTANCE.Lower(result);
             }
 
             _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
         }
-        catch (Exception e) {
-            try {
+        catch (Exception e)
+        {
+            try
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.ERROR;
                 _uniffi_out_err.error_buf = FfiConverterTypeError.INSTANCE.Lower(e);
-            } catch {
+            }
+            catch
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
             }
         }
-        catch (System.Exception e){
+        catch (System.Exception e)
+        {
             _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
-            try {
+            try
+            {
                 _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
             }
-            catch {
-            }
+            catch { }
         }
     }
 
-    static void UniffiFree(ulong @handle) {
+    static void UniffiFree(ulong @handle)
+    {
         FfiConverterTypeCustomReranker.INSTANCE.handleMap.Remove(@handle);
     }
 
-    static ulong UniffiClone(ulong @handle) {
-        try {
-            if (!FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(@handle, out var obj)) {
+    static ulong UniffiClone(ulong @handle)
+    {
+        try
+        {
+            if (!FfiConverterTypeCustomReranker.INSTANCE.handleMap.TryGet(@handle, out var obj))
+            {
                 throw new InternalException($"No callback in handlemap '{@handle}'");
             }
             return FfiConverterTypeCustomReranker.INSTANCE.handleMap.Insert(obj);
-        } catch (System.Exception) {
+        }
+        catch (System.Exception)
+        {
             return 0; // 0 is never a valid handle; ConcurrentHandleMap starts at 1
         }
     }
-    static _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0 _m0 = new _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0(Rerank);
-    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free = new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
-    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone = new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
+
+    static _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0 _m0 =
+        new _UniFFILib.UniffiCallbackInterfaceCustomRerankerMethod0(Rerank);
+    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free =
+        new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
+    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone =
+        new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
 
     private static GCHandle? _vtablePin;
 
-    public static void Register() {
-        if (_vtablePin.HasValue) return;
-        _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker _vtable = new _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker {
-            @rerank = Marshal.GetFunctionPointerForDelegate(_m0),
-            @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
-            @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
-        };
+    public static void Register()
+    {
+        if (_vtablePin.HasValue)
+            return;
+        _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker _vtable =
+            new _UniFFILib.UniffiVTableCallbackInterfaceCustomReranker
+            {
+                @rerank = Marshal.GetFunctionPointerForDelegate(_m0),
+                @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
+                @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
+            };
 
         // Pin the vtable so the GC never moves it. The GCHandle is intentionally never freed —
         // this pin must remain valid for the process lifetime.
         _vtablePin = GCHandle.Alloc(_vtable, GCHandleType.Pinned);
-        _UniFFILib.uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(_vtablePin.Value.AddrOfPinnedObject());
+        _UniFFILib.uniffi_lancedb_uniffi_fn_init_callback_vtable_customreranker(
+            _vtablePin.Value.AddrOfPinnedObject()
+        );
     }
 }
 
-
-
-class ConcurrentHandleMap<T> where T: notnull {
+class ConcurrentHandleMap<T>
+    where T : notnull
+{
     readonly ConcurrentDictionary<ulong, T> _map = new();
 
     // Handles are odd numbers (1, 3, 5, ...) — the lowest bit must always be set.
@@ -4489,87 +5051,113 @@ class ConcurrentHandleMap<T> where T: notnull {
     const long HANDLE_DELTA = 2;
     long _currentHandle = HANDLE_INITIAL - HANDLE_DELTA;
 
-    public ulong Insert(T obj) {
+    public ulong Insert(T obj)
+    {
         var handle = (ulong)Interlocked.Add(ref _currentHandle, HANDLE_DELTA);
-        if (!_map.TryAdd(handle, obj)) {
+        if (!_map.TryAdd(handle, obj))
+        {
             throw new InternalException("ConcurrentHandleMap: Duplicate handle");
         }
         return handle;
     }
 
-    public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result) {
+    public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result)
+    {
         return _map.TryGetValue(handle, out result);
     }
 
-    public T Get(ulong handle) {
-        if (_map.TryGetValue(handle, out var result)) {
+    public T Get(ulong handle)
+    {
+        if (_map.TryGetValue(handle, out var result))
+        {
             return result;
-        } else {
+        }
+        else
+        {
             throw new InternalException("ConcurrentHandleMap: Invalid handle");
         }
     }
 
-    public bool Remove(ulong handle) {
+    public bool Remove(ulong handle)
+    {
         return _map.TryRemove(handle, out _);
     }
 
-    public bool Remove(ulong handle, [NotNullWhen(true)] out T? result) {
+    public bool Remove(ulong handle, [NotNullWhen(true)] out T? result)
+    {
         return _map.TryRemove(handle, out result);
     }
 }
-static class UniffiCallbackResponseStatus {
+
+static class UniffiCallbackResponseStatus
+{
     public static sbyte SUCCESS = 0;
     public static sbyte ERROR = 1;
     public static sbyte UNEXPECTED_ERROR = 2;
 }
 
-class FfiConverterTypeCustomReranker: FfiConverter<CustomReranker, ulong> {
-    public ConcurrentHandleMap<CustomReranker> handleMap = new ConcurrentHandleMap<CustomReranker>();
-    
+class FfiConverterTypeCustomReranker : FfiConverter<CustomReranker, ulong>
+{
+    public ConcurrentHandleMap<CustomReranker> handleMap =
+        new ConcurrentHandleMap<CustomReranker>();
+
     public static FfiConverterTypeCustomReranker INSTANCE = new FfiConverterTypeCustomReranker();
 
-    static FfiConverterTypeCustomReranker() {
+    static FfiConverterTypeCustomReranker()
+    {
         UniffiCallbackInterfaceCustomReranker.Register();
     }
 
-    public override ulong Lower(CustomReranker value) {
-        if (value is CustomRerankerImpl rustObj) {
+    public override ulong Lower(CustomReranker value)
+    {
+        if (value is CustomRerankerImpl rustObj)
+        {
             // Rust-implemented object. Clone the handle and return it.
             return rustObj.CallWithPointer(thisPtr => thisPtr);
-        } else {
+        }
+        else
+        {
             // C# object, generate a new handle map entry and return it.
             return handleMap.Insert(value);
         }
     }
 
-    public override CustomReranker Lift(ulong value) {
-        if ((value & 1UL) == 0UL) {
+    public override CustomReranker Lift(ulong value)
+    {
+        if ((value & 1UL) == 0UL)
+        {
             // Rust-generated handle, construct a new wrapper.
             return new CustomRerankerImpl(value);
-        } else {
+        }
+        else
+        {
             // C#-generated handle, retrieve and remove from the handle map.
-            if (handleMap.Remove(value, out var obj)) {
+            if (handleMap.Remove(value, out var obj))
+            {
                 return obj;
-            } else {
+            }
+            else
+            {
                 throw new InternalException($"No callback in handlemap '{value}'");
             }
         }
     }
 
-    public override CustomReranker Read(BigEndianStream stream) {
+    public override CustomReranker Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(CustomReranker value) {
+    public override int AllocationSize(CustomReranker value)
+    {
         return 8;
     }
 
-    public override void Write(CustomReranker value, BigEndianStream stream) {
+    public override void Write(CustomReranker value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
-
-
 
 /// <summary>
 /// A user-supplied function that embeds text into a fixed-size vector.
@@ -4586,19 +5174,22 @@ class FfiConverterTypeCustomReranker: FfiConverter<CustomReranker, ulong> {
 /// itself is generic over any Arrow type, but text-to-vector is by far the common case and
 /// avoids needing a general Arrow-array FFI bridge.
 /// </summary>
-internal interface EmbeddingFunction {
+internal interface EmbeddingFunction
+{
     /// <summary>
     /// The fixed dimension of the vectors this function produces. Every vector returned by
     /// [`compute_source_embeddings`][Self::compute_source_embeddings] and
     /// [`compute_query_embeddings`][Self::compute_query_embeddings] must have this length.
     /// </summary>
     uint Dimension();
+
     /// <summary>
     /// Computes one embedding per input string, in the same order, for a batch of source
     /// data being written to a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     float[][] ComputeSourceEmbeddings(string[] @inputs);
+
     /// <summary>
     /// Computes an embedding for a single query string.
     ///
@@ -4610,6 +5201,7 @@ internal interface EmbeddingFunction {
     /// <exception cref="Exception"></exception>
     float[] ComputeQueryEmbeddings(string @query);
 }
+
 /// <summary>
 /// A user-supplied function that embeds text into a fixed-size vector.
 ///
@@ -4625,29 +5217,46 @@ internal interface EmbeddingFunction {
 /// itself is generic over any Arrow type, but text-to-vector is by far the common case and
 /// avoids needing a general Arrow-array FFI bridge.
 /// </summary>
-internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable {
+internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public EmbeddingFunctionImpl(ulong pointer) {
+    public EmbeddingFunctionImpl(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~EmbeddingFunctionImpl() {
+    ~EmbeddingFunctionImpl()
+    {
         Destroy();
     }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_embeddingfunction(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_embeddingfunction(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_embeddingfunction(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_embeddingfunction(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
     public void Destroy()
@@ -4669,7 +5278,7 @@ internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -4677,16 +5286,22 @@ internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -4694,52 +5309,71 @@ internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
     /// <summary>
     /// The fixed dimension of the vectors this function produces. Every vector returned by
     /// [`compute_source_embeddings`][Self::compute_source_embeddings] and
     /// [`compute_query_embeddings`][Self::compute_query_embeddings] must have this length.
     /// </summary>
-    public uint Dimension() {
-        return CallWithPointer(thisPtr => FfiConverterUInt32.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_dimension(thisPtr,  ref _status)
-)));
+    public uint Dimension()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterUInt32.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_dimension(
+                            thisPtr,
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Computes one embedding per input string, in the same order, for a batch of source
     /// data being written to a table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public float[][] ComputeSourceEmbeddings(string[] @inputs) {
-        return CallWithPointer(thisPtr => FfiConverterSequenceSequenceFloat.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_source_embeddings(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@inputs), ref _status)
-)));
+    public float[][] ComputeSourceEmbeddings(string[] @inputs)
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterSequenceSequenceFloat.INSTANCE.Lift(
+                _UniffiHelpers.RustCallWithError(
+                    FfiConverterTypeError.INSTANCE,
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_source_embeddings(
+                            thisPtr,
+                            FfiConverterSequenceString.INSTANCE.Lower(@inputs),
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Computes an embedding for a single query string.
     ///
@@ -4749,195 +5383,292 @@ internal class EmbeddingFunctionImpl : EmbeddingFunction, IDisposable {
     /// then [`crate::Table::vector_search`] with the result).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public float[] ComputeQueryEmbeddings(string @query) {
-        return CallWithPointer(thisPtr => FfiConverterSequenceFloat.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_query_embeddings(thisPtr, FfiConverterString.INSTANCE.Lower(@query), ref _status)
-)));
+    public float[] ComputeQueryEmbeddings(string @query)
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterSequenceFloat.INSTANCE.Lift(
+                _UniffiHelpers.RustCallWithError(
+                    FfiConverterTypeError.INSTANCE,
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingfunction_compute_query_embeddings(
+                            thisPtr,
+                            FfiConverterString.INSTANCE.Lower(@query),
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
-
-    
 }
-class UniffiCallbackInterfaceEmbeddingFunction {
-    static void Dimension(ulong @uniffiHandle,IntPtr /*uint*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
+
+class UniffiCallbackInterfaceEmbeddingFunction
+{
+    static void Dimension(
+        ulong @uniffiHandle,
+        IntPtr /*uint*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    )
+    {
         var handle = @uniffiHandle;
-        try {
-            if (!FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
+        try
+        {
+            if (
+                !FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(
+                    handle,
+                    out var uniffiObject
+                )
+            )
+            {
                 throw new InternalException($"No callback in handlemap '{handle}'");
             }
-            var result =
-            uniffiObject.Dimension();
-            unsafe {
+            var result = uniffiObject.Dimension();
+            unsafe
+            {
                 *(uint*)uniffiOutReturn = FfiConverterUInt32.INSTANCE.Lower(result);
             }
 
             _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
         }
-        catch (System.Exception e){
+        catch (System.Exception e)
+        {
             _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
-            try {
+            try
+            {
                 _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
             }
-            catch {
-            }
+            catch { }
         }
     }
-    static void ComputeSourceEmbeddings(ulong @uniffiHandle,RustBuffer @inputs,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
+
+    static void ComputeSourceEmbeddings(
+        ulong @uniffiHandle,
+        RustBuffer @inputs,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    )
+    {
         var handle = @uniffiHandle;
-        try {
-            if (!FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
+        try
+        {
+            if (
+                !FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(
+                    handle,
+                    out var uniffiObject
+                )
+            )
+            {
                 throw new InternalException($"No callback in handlemap '{handle}'");
             }
-            var result =
-            uniffiObject.ComputeSourceEmbeddings(
-                FfiConverterSequenceString.INSTANCE.Lift(@inputs));
-            unsafe {
-                *(RustBuffer*)uniffiOutReturn = FfiConverterSequenceSequenceFloat.INSTANCE.Lower(result);
+            var result = uniffiObject.ComputeSourceEmbeddings(
+                FfiConverterSequenceString.INSTANCE.Lift(@inputs)
+            );
+            unsafe
+            {
+                *(RustBuffer*)uniffiOutReturn = FfiConverterSequenceSequenceFloat.INSTANCE.Lower(
+                    result
+                );
             }
 
             _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
         }
-        catch (Exception e) {
-            try {
+        catch (Exception e)
+        {
+            try
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.ERROR;
                 _uniffi_out_err.error_buf = FfiConverterTypeError.INSTANCE.Lower(e);
-            } catch {
+            }
+            catch
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
             }
         }
-        catch (System.Exception e){
+        catch (System.Exception e)
+        {
             _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
-            try {
+            try
+            {
                 _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
             }
-            catch {
-            }
+            catch { }
         }
     }
-    static void ComputeQueryEmbeddings(ulong @uniffiHandle,RustBuffer @query,IntPtr /*RustBuffer*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
+
+    static void ComputeQueryEmbeddings(
+        ulong @uniffiHandle,
+        RustBuffer @query,
+        IntPtr /*RustBuffer*/
+        @uniffiOutReturn,
+        ref UniffiRustCallStatus _uniffi_out_err
+    )
+    {
         var handle = @uniffiHandle;
-        try {
-            if (!FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
+        try
+        {
+            if (
+                !FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(
+                    handle,
+                    out var uniffiObject
+                )
+            )
+            {
                 throw new InternalException($"No callback in handlemap '{handle}'");
             }
-            var result =
-            uniffiObject.ComputeQueryEmbeddings(
-                FfiConverterString.INSTANCE.Lift(@query));
-            unsafe {
+            var result = uniffiObject.ComputeQueryEmbeddings(
+                FfiConverterString.INSTANCE.Lift(@query)
+            );
+            unsafe
+            {
                 *(RustBuffer*)uniffiOutReturn = FfiConverterSequenceFloat.INSTANCE.Lower(result);
             }
 
             _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
         }
-        catch (Exception e) {
-            try {
+        catch (Exception e)
+        {
+            try
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.ERROR;
                 _uniffi_out_err.error_buf = FfiConverterTypeError.INSTANCE.Lower(e);
-            } catch {
+            }
+            catch
+            {
                 _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
             }
         }
-        catch (System.Exception e){
+        catch (System.Exception e)
+        {
             _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
-            try {
+            try
+            {
                 _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
             }
-            catch {
-            }
+            catch { }
         }
     }
 
-    static void UniffiFree(ulong @handle) {
+    static void UniffiFree(ulong @handle)
+    {
         FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.Remove(@handle);
     }
 
-    static ulong UniffiClone(ulong @handle) {
-        try {
-            if (!FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(@handle, out var obj)) {
+    static ulong UniffiClone(ulong @handle)
+    {
+        try
+        {
+            if (!FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.TryGet(@handle, out var obj))
+            {
                 throw new InternalException($"No callback in handlemap '{@handle}'");
             }
             return FfiConverterTypeEmbeddingFunction.INSTANCE.handleMap.Insert(obj);
-        } catch (System.Exception) {
+        }
+        catch (System.Exception)
+        {
             return 0; // 0 is never a valid handle; ConcurrentHandleMap starts at 1
         }
     }
-    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod0 _m0 = new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod0(Dimension);
-    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod1 _m1 = new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod1(ComputeSourceEmbeddings);
-    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod2 _m2 = new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod2(ComputeQueryEmbeddings);
-    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free = new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
-    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone = new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
+
+    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod0 _m0 =
+        new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod0(Dimension);
+    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod1 _m1 =
+        new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod1(ComputeSourceEmbeddings);
+    static _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod2 _m2 =
+        new _UniFFILib.UniffiCallbackInterfaceEmbeddingFunctionMethod2(ComputeQueryEmbeddings);
+    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free =
+        new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
+    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone =
+        new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
 
     private static GCHandle? _vtablePin;
 
-    public static void Register() {
-        if (_vtablePin.HasValue) return;
-        _UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction _vtable = new _UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction {
-            @dimension = Marshal.GetFunctionPointerForDelegate(_m0),
-            @computeSourceEmbeddings = Marshal.GetFunctionPointerForDelegate(_m1),
-            @computeQueryEmbeddings = Marshal.GetFunctionPointerForDelegate(_m2),
-            @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
-            @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
-        };
+    public static void Register()
+    {
+        if (_vtablePin.HasValue)
+            return;
+        _UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction _vtable =
+            new _UniFFILib.UniffiVTableCallbackInterfaceEmbeddingFunction
+            {
+                @dimension = Marshal.GetFunctionPointerForDelegate(_m0),
+                @computeSourceEmbeddings = Marshal.GetFunctionPointerForDelegate(_m1),
+                @computeQueryEmbeddings = Marshal.GetFunctionPointerForDelegate(_m2),
+                @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
+                @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
+            };
 
         // Pin the vtable so the GC never moves it. The GCHandle is intentionally never freed —
         // this pin must remain valid for the process lifetime.
         _vtablePin = GCHandle.Alloc(_vtable, GCHandleType.Pinned);
-        _UniFFILib.uniffi_lancedb_uniffi_fn_init_callback_vtable_embeddingfunction(_vtablePin.Value.AddrOfPinnedObject());
+        _UniFFILib.uniffi_lancedb_uniffi_fn_init_callback_vtable_embeddingfunction(
+            _vtablePin.Value.AddrOfPinnedObject()
+        );
     }
 }
 
+class FfiConverterTypeEmbeddingFunction : FfiConverter<EmbeddingFunction, ulong>
+{
+    public ConcurrentHandleMap<EmbeddingFunction> handleMap =
+        new ConcurrentHandleMap<EmbeddingFunction>();
 
+    public static FfiConverterTypeEmbeddingFunction INSTANCE =
+        new FfiConverterTypeEmbeddingFunction();
 
-
-class FfiConverterTypeEmbeddingFunction: FfiConverter<EmbeddingFunction, ulong> {
-    public ConcurrentHandleMap<EmbeddingFunction> handleMap = new ConcurrentHandleMap<EmbeddingFunction>();
-    
-    public static FfiConverterTypeEmbeddingFunction INSTANCE = new FfiConverterTypeEmbeddingFunction();
-
-    static FfiConverterTypeEmbeddingFunction() {
+    static FfiConverterTypeEmbeddingFunction()
+    {
         UniffiCallbackInterfaceEmbeddingFunction.Register();
     }
 
-    public override ulong Lower(EmbeddingFunction value) {
-        if (value is EmbeddingFunctionImpl rustObj) {
+    public override ulong Lower(EmbeddingFunction value)
+    {
+        if (value is EmbeddingFunctionImpl rustObj)
+        {
             // Rust-implemented object. Clone the handle and return it.
             return rustObj.CallWithPointer(thisPtr => thisPtr);
-        } else {
+        }
+        else
+        {
             // C# object, generate a new handle map entry and return it.
             return handleMap.Insert(value);
         }
     }
 
-    public override EmbeddingFunction Lift(ulong value) {
-        if ((value & 1UL) == 0UL) {
+    public override EmbeddingFunction Lift(ulong value)
+    {
+        if ((value & 1UL) == 0UL)
+        {
             // Rust-generated handle, construct a new wrapper.
             return new EmbeddingFunctionImpl(value);
-        } else {
+        }
+        else
+        {
             // C#-generated handle, retrieve and remove from the handle map.
-            if (handleMap.Remove(value, out var obj)) {
+            if (handleMap.Remove(value, out var obj))
+            {
                 return obj;
-            } else {
+            }
+            else
+            {
                 throw new InternalException($"No callback in handlemap '{value}'");
             }
         }
     }
 
-    public override EmbeddingFunction Read(BigEndianStream stream) {
+    public override EmbeddingFunction Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(EmbeddingFunction value) {
+    public override int AllocationSize(EmbeddingFunction value)
+    {
         return 8;
     }
 
-    public override void Write(EmbeddingFunction value, BigEndianStream stream) {
+    public override void Write(EmbeddingFunction value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
-
-
 
 /// <summary>
 /// A registry of named [`EmbeddingFunction`]s.
@@ -4951,23 +5682,27 @@ class FfiConverterTypeEmbeddingFunction: FfiConverter<EmbeddingFunction, ulong> 
 /// so a table with an embedding column can only accept new writes (`Table::add`) from a
 /// connection whose registry has a same-named function registered again.
 /// </summary>
-internal interface IEmbeddingRegistry {
+internal interface IEmbeddingRegistry
+{
     /// <summary>
     /// Returns the names of every currently registered embedding function.
     /// </summary>
     string[] Functions();
+
     /// <summary>
     /// Registers `function` under `name`, replacing any function already registered under
     /// that name.
     /// </summary>
     /// <exception cref="Exception"></exception>
     void Register(string @name, EmbeddingFunction @function);
+
     /// <summary>
     /// Registers a built-in AWS Bedrock embedding function under `name`, replacing any
     /// function already registered under that name. See `lancedb::embeddings::bedrock`.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task RegisterBedrock(string @name, BedrockEmbeddingConfig @config);
+
     /// <summary>
     /// Registers a Cohere embedding function under `name`, replacing any function already
     /// registered under that name. Unlike `register_openai`/`register_bedrock`/
@@ -4977,6 +5712,7 @@ internal interface IEmbeddingRegistry {
     /// </summary>
     /// <exception cref="Exception"></exception>
     void RegisterCohere(string @name, CohereEmbeddingConfig @config);
+
     /// <summary>
     /// Registers a Google Gemini embedding function under `name`, replacing any function
     /// already registered under that name. Calls the Gemini API directly -- there is no Rust
@@ -4985,6 +5721,7 @@ internal interface IEmbeddingRegistry {
     /// </summary>
     /// <exception cref="Exception"></exception>
     void RegisterGemini(string @name, GeminiEmbeddingConfig @config);
+
     /// <summary>
     /// Registers an IBM watsonx.ai embedding function under `name`, replacing any function
     /// already registered under that name. Calls the watsonx.ai API directly -- there is no
@@ -4993,12 +5730,14 @@ internal interface IEmbeddingRegistry {
     /// </summary>
     /// <exception cref="Exception"></exception>
     void RegisterIbmWatsonx(string @name, IbmWatsonxEmbeddingConfig @config);
+
     /// <summary>
     /// Registers a built-in OpenAI embedding function under `name`, replacing any function
     /// already registered under that name. See `lancedb::embeddings::openai`.
     /// </summary>
     /// <exception cref="Exception"></exception>
     void RegisterOpenai(string @name, OpenAiEmbeddingConfig @config);
+
     /// <summary>
     /// Registers a built-in local sentence-transformers embedding function under `name`,
     /// replacing any function already registered under that name. See
@@ -5010,6 +5749,7 @@ internal interface IEmbeddingRegistry {
     /// <exception cref="Exception"></exception>
     void RegisterSentenceTransformers(string @name, SentenceTransformersConfig @config);
 }
+
 /// <summary>
 /// A registry of named [`EmbeddingFunction`]s.
 ///
@@ -5022,37 +5762,59 @@ internal interface IEmbeddingRegistry {
 /// so a table with an embedding column can only accept new writes (`Table::add`) from a
 /// connection whose registry has a same-named function registered again.
 /// </summary>
-internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
+internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public EmbeddingRegistry(ulong pointer) {
+    public EmbeddingRegistry(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~EmbeddingRegistry() {
+    ~EmbeddingRegistry()
+    {
         Destroy();
     }
+
     /// <summary>
     /// Creates a new, empty, in-memory embedding registry.
     /// </summary>
-    public EmbeddingRegistry() :
-        this(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_embeddingregistry_new( ref _status)
-)) {}
+    public EmbeddingRegistry()
+        : this(
+            _UniffiHelpers.RustCall(
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_embeddingregistry_new(
+                        ref _status
+                    )
+            )
+        ) { }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_embeddingregistry(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_embeddingregistry(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_embeddingregistry(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_embeddingregistry(
+                    this.pointer,
+                    ref status
+                );
+            }
+        );
     }
 
     public void Destroy()
@@ -5074,7 +5836,7 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -5082,16 +5844,22 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -5099,73 +5867,100 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
     /// <summary>
     /// Returns the names of every currently registered embedding function.
     /// </summary>
-    public string[] Functions() {
-        return CallWithPointer(thisPtr => FfiConverterSequenceString.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_functions(thisPtr,  ref _status)
-)));
+    public string[] Functions()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterSequenceString.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_functions(
+                            thisPtr,
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Registers `function` under `name`, replacing any function already registered under
     /// that name.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void Register(string @name, EmbeddingFunction @function) {
+    public void Register(string @name, EmbeddingFunction @function)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeEmbeddingFunction.INSTANCE.Lower(@function), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeEmbeddingFunction.INSTANCE.Lower(@function),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
+
     /// <summary>
     /// Registers a built-in AWS Bedrock embedding function under `name`, replacing any
     /// function already registered under that name. See `lancedb::embeddings::bedrock`.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task RegisterBedrock(string @name, BedrockEmbeddingConfig @config) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_bedrock(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeBedrockEmbeddingConfig.INSTANCE.Lower(@config));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task RegisterBedrock(string @name, BedrockEmbeddingConfig @config)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_bedrock(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name),
+                    FfiConverterTypeBedrockEmbeddingConfig.INSTANCE.Lower(@config)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Registers a Cohere embedding function under `name`, replacing any function already
     /// registered under that name. Unlike `register_openai`/`register_bedrock`/
@@ -5174,15 +5969,22 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
     /// [`crate::embedding_providers::CohereEmbeddingConfig`].
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void RegisterCohere(string @name, CohereEmbeddingConfig @config) {
+    public void RegisterCohere(string @name, CohereEmbeddingConfig @config)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_cohere(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeCohereEmbeddingConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_cohere(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeCohereEmbeddingConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
+
     /// <summary>
     /// Registers a Google Gemini embedding function under `name`, replacing any function
     /// already registered under that name. Calls the Gemini API directly -- there is no Rust
@@ -5190,15 +5992,22 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
     /// [`crate::embedding_providers::GeminiEmbeddingConfig`].
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void RegisterGemini(string @name, GeminiEmbeddingConfig @config) {
+    public void RegisterGemini(string @name, GeminiEmbeddingConfig @config)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_gemini(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeGeminiEmbeddingConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_gemini(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeGeminiEmbeddingConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
+
     /// <summary>
     /// Registers an IBM watsonx.ai embedding function under `name`, replacing any function
     /// already registered under that name. Calls the watsonx.ai API directly -- there is no
@@ -5206,29 +6015,43 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
     /// [`crate::embedding_providers::IbmWatsonxEmbeddingConfig`].
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void RegisterIbmWatsonx(string @name, IbmWatsonxEmbeddingConfig @config) {
+    public void RegisterIbmWatsonx(string @name, IbmWatsonxEmbeddingConfig @config)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_ibm_watsonx(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeIbmWatsonxEmbeddingConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_ibm_watsonx(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeIbmWatsonxEmbeddingConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
+
     /// <summary>
     /// Registers a built-in OpenAI embedding function under `name`, replacing any function
     /// already registered under that name. See `lancedb::embeddings::openai`.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void RegisterOpenai(string @name, OpenAiEmbeddingConfig @config) {
+    public void RegisterOpenai(string @name, OpenAiEmbeddingConfig @config)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_openai(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeOpenAiEmbeddingConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_openai(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeOpenAiEmbeddingConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
+
     /// <summary>
     /// Registers a built-in local sentence-transformers embedding function under `name`,
     /// replacing any function already registered under that name. See
@@ -5238,76 +6061,96 @@ internal class EmbeddingRegistry : IEmbeddingRegistry, IDisposable {
     /// afterwards) and loaded.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public void RegisterSentenceTransformers(string @name, SentenceTransformersConfig @config) {
+    public void RegisterSentenceTransformers(string @name, SentenceTransformersConfig @config)
+    {
         CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_sentence_transformers(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterTypeSentenceTransformersConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_method_embeddingregistry_register_sentence_transformers(
+                        thisPtr,
+                        FfiConverterString.INSTANCE.Lower(@name),
+                        FfiConverterTypeSentenceTransformersConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
-    
-
-    
 }
-class FfiConverterTypeEmbeddingRegistry: FfiConverter<EmbeddingRegistry, ulong> {
-    public static FfiConverterTypeEmbeddingRegistry INSTANCE = new FfiConverterTypeEmbeddingRegistry();
 
+class FfiConverterTypeEmbeddingRegistry : FfiConverter<EmbeddingRegistry, ulong>
+{
+    public static FfiConverterTypeEmbeddingRegistry INSTANCE =
+        new FfiConverterTypeEmbeddingRegistry();
 
-    public override ulong Lower(EmbeddingRegistry value) {
+    public override ulong Lower(EmbeddingRegistry value)
+    {
         return value.CallWithPointer(thisPtr => thisPtr);
     }
 
-    public override EmbeddingRegistry Lift(ulong value) {
+    public override EmbeddingRegistry Lift(ulong value)
+    {
         return new EmbeddingRegistry(value);
     }
 
-    public override EmbeddingRegistry Read(BigEndianStream stream) {
+    public override EmbeddingRegistry Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(EmbeddingRegistry value) {
+    public override int AllocationSize(EmbeddingRegistry value)
+    {
         return 8;
     }
 
-    public override void Write(EmbeddingRegistry value, BigEndianStream stream) {
+    public override void Write(EmbeddingRegistry value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
 
-
+/// <summary>
+/// A reranker that combines vector and full-text results in [`crate::Table::hybrid_search`].
+/// </summary>
+internal interface IReranker { }
 
 /// <summary>
 /// A reranker that combines vector and full-text results in [`crate::Table::hybrid_search`].
 /// </summary>
-internal interface IReranker {
-}
-/// <summary>
-/// A reranker that combines vector and full-text results in [`crate::Table::hybrid_search`].
-/// </summary>
-internal class Reranker : IReranker, IDisposable {
+internal class Reranker : IReranker, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public Reranker(ulong pointer) {
+    public Reranker(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~Reranker() {
+    ~Reranker()
+    {
         Destroy();
     }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_reranker(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_reranker(this.pointer, ref status);
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_reranker(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_reranker(this.pointer, ref status);
+            }
+        );
     }
 
     public void Destroy()
@@ -5329,7 +6172,7 @@ internal class Reranker : IReranker, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -5337,16 +6180,22 @@ internal class Reranker : IReranker, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -5354,102 +6203,132 @@ internal class Reranker : IReranker, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
-
-    
     /// <summary>
     /// Reranks with Cohere's Rerank API, sending `config.column`'s values as the documents.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public static Reranker Cohere(CohereRerankerConfig @config) {
+    public static Reranker Cohere(CohereRerankerConfig @config)
+    {
         return new Reranker(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(FfiConverterTypeCohereRerankerConfig.INSTANCE.Lower(@config), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_cohere(
+                        FfiConverterTypeCohereRerankerConfig.INSTANCE.Lower(@config),
+                        ref _status
+                    )
+            )
+        );
     }
-    
+
     /// <summary>
     /// Wraps a foreign [`CustomReranker`].
     /// </summary>
-    public static Reranker Custom(CustomReranker @reranker) {
+    public static Reranker Custom(CustomReranker @reranker)
+    {
         return new Reranker(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_custom(FfiConverterTypeCustomReranker.INSTANCE.Lower(@reranker), ref _status)
-));
+            _UniffiHelpers.RustCall(
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_custom(
+                        FfiConverterTypeCustomReranker.INSTANCE.Lower(@reranker),
+                        ref _status
+                    )
+            )
+        );
     }
-    
+
     /// <summary>
     /// Scores each row as `weight * (1 - vector_distance) + (1 - weight) * fts_score`, using the
     /// normalized sub-query scores; a row missing from one sub-query gets `0` for its term.
     /// `weight` defaults to 0.7 and must be within `[0, 1]`.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public static Reranker LinearCombination(float? @weight) {
+    public static Reranker LinearCombination(float? @weight)
+    {
         return new Reranker(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(FfiConverterOptionalFloat.INSTANCE.Lower(@weight), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_linear_combination(
+                        FfiConverterOptionalFloat.INSTANCE.Lower(@weight),
+                        ref _status
+                    )
+            )
+        );
     }
-    
+
     /// <summary>
     /// Reciprocal Rank Fusion: each row scores `sum(1 / (rank + k))` over the sub-queries it
     /// appears in. `k` defaults to 60. This is what hybrid search uses when no reranker is set.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public static Reranker Rrf(float? @k) {
+    public static Reranker Rrf(float? @k)
+    {
         return new Reranker(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(FfiConverterOptionalFloat.INSTANCE.Lower(@k), ref _status)
-));
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_constructor_reranker_rrf(
+                        FfiConverterOptionalFloat.INSTANCE.Lower(@k),
+                        ref _status
+                    )
+            )
+        );
     }
-    
-    
 }
-class FfiConverterTypeReranker: FfiConverter<Reranker, ulong> {
+
+class FfiConverterTypeReranker : FfiConverter<Reranker, ulong>
+{
     public static FfiConverterTypeReranker INSTANCE = new FfiConverterTypeReranker();
 
-
-    public override ulong Lower(Reranker value) {
+    public override ulong Lower(Reranker value)
+    {
         return value.CallWithPointer(thisPtr => thisPtr);
     }
 
-    public override Reranker Lift(ulong value) {
+    public override Reranker Lift(ulong value)
+    {
         return new Reranker(value);
     }
 
-    public override Reranker Read(BigEndianStream stream) {
+    public override Reranker Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(Reranker value) {
+    public override int AllocationSize(Reranker value)
+    {
         return 8;
     }
 
-    public override void Write(Reranker value, BigEndianStream stream) {
+    public override void Write(Reranker value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
-
-
 
 /// <summary>
 /// A handle to a LanceDB table.
@@ -5458,7 +6337,8 @@ class FfiConverterTypeReranker: FfiConverter<Reranker, ulong> {
 /// [`crate::Connection::create_table`], or
 /// [`crate::Connection::create_empty_table`].
 /// </summary>
-internal interface ITable {
+internal interface ITable
+{
     /// <summary>
     /// Appends rows to the table.
     ///
@@ -5467,28 +6347,33 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<AddResult> Add(string[] @rowsJson);
+
     /// <summary>
     /// Adds `columns` to the table, filled with nulls for every existing row; every new column
     /// must therefore be nullable. Returns the commit version, or `0` if unknown.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<ulong> AddColumns(SchemaField[] @columns);
+
     /// <summary>
     /// Adds rows to the table using custom options (e.g. overwrite instead
     /// of append).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<AddResult> AddWithOptions(string[] @rowsJson, AddOptions @options);
+
     /// <summary>
     /// Checks out a specific version of the table (read-only time travel).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task Checkout(ulong @version);
+
     /// <summary>
     /// Checks out the latest version of the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CheckoutLatest();
+
     /// <summary>
     /// Converges the MemWAL into the base table: flushes, then compacts until every
     /// generation that existed at the flush has reached the base table. Best-effort under
@@ -5497,60 +6382,71 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CheckpointRte(ulong? @timeoutMillis);
+
     /// <summary>
     /// Drains and closes the MemWAL shard writers this handle caches, flushing pending data.
     /// Writers reopen lazily on the next MemWAL `merge_insert`; a no-op when none are cached.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CloseRteWriters();
+
     /// <summary>
     /// Runs one bounded L0 -> base compaction pass per bucket. Remote tables only.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CompactRte();
+
     /// <summary>
     /// Counts every row in the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<ulong> CountRows();
+
     /// <summary>
     /// Counts rows matching a SQL filter.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<ulong> CountRowsWithFilter(string @filter);
+
     /// <summary>
     /// Creates an index on `columns`.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CreateIndex(string[] @columns, Index @index);
+
     /// <summary>
     /// Creates an index on `columns` using custom options (name, replace,
     /// train).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task CreateIndexWithOptions(string[] @columns, Index @index, CreateIndexOptions @options);
+
     /// <summary>
     /// Deletes rows matching a SQL predicate.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<DeleteResult> Delete(string @predicate);
+
     /// <summary>
     /// Removes the MemWAL write spec, closing any cached shard writers first. Errors if no
     /// spec is set.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task DisableRte();
+
     /// <summary>
     /// Removes `columns` (and their data) from the table. Returns the commit version, or `0` if
     /// unknown.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<ulong> DropColumns(string[] @columns);
+
     /// <summary>
     /// Drops an index by name.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task DropIndex(string @name);
+
     /// <summary>
     /// Returns this table's embedding registry, shared with the connection that opened or
     /// created it. Register an [`crate::EmbeddingFunction`] with it (under the name an
@@ -5560,6 +6456,7 @@ internal interface ITable {
     /// connection or process, whose registry starts out empty.
     /// </summary>
     EmbeddingRegistry EmbeddingRegistry();
+
     /// <summary>
     /// Installs a RTE (MemWAL) write spec, routing future upsert [`Table::merge_insert`] calls
     /// through the MemWAL and queries through its LSM tiers. Requires an unenforced primary
@@ -5567,12 +6464,14 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task EnableRte(RteWriteSpec @spec);
+
     /// <summary>
     /// Seals every bucket's active memtable into L0 without touching the base table.
     /// Remote (LanceDB Cloud/Enterprise) tables only.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task FlushRte();
+
     /// <summary>
     /// Runs a BM25 full-text search for `query` over every column with an FTS index (see
     /// [`crate::Index::Fts`]), returning the top 10 matches. Each row carries a `_score`
@@ -5580,17 +6479,20 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> FullTextSearch(string @query);
+
     /// <summary>
     /// Runs a BM25 full-text search for `query` with custom options (searched columns, filter,
     /// projection, limit).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> FullTextSearchWithOptions(string @query, FullTextSearchOptions @options);
+
     /// <summary>
     /// Returns the installed MemWAL write spec, or `None` when the table has none.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<RteWriteSpec?> GetRteSpec();
+
     /// <summary>
     /// Reads live per-bucket MemWAL state, or `None` when the table has no write spec.
     /// `include_sstable_rows` adds a row count per L0 generation (costlier). Remote tables
@@ -5598,6 +6500,7 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<RteStats?> GetRteStats(bool @includeSstableRows);
+
     /// <summary>
     /// Runs a hybrid search: a vector search against `vector` and a full-text search for
     /// `query`, whose results are combined by `options.reranker` (Reciprocal Rank Fusion by
@@ -5609,11 +6512,13 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> HybridSearch(string @query, float[] @vector, HybridQueryOptions @options);
+
     /// <summary>
     /// Lists every index currently configured on the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<IndexInfo[]> ListIndices();
+
     /// <summary>
     /// Merges rows into the table: matches each source row to target rows on `options.on`, then
     /// updates, inserts and/or deletes as `options` requests.
@@ -5629,27 +6534,32 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<MergeResult> MergeInsert(string[] @rowsJson, MergeInsertOptions @options);
+
     /// <summary>
     /// Returns the table's name.
     /// </summary>
     string Name();
+
     /// <summary>
     /// Runs a plain (non-vector) query over the table, returning every
     /// matching row.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> Query();
+
     /// <summary>
     /// Runs a plain (non-vector) query with a filter, projection, and/or
     /// row limit.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> QueryWithOptions(QueryOptions @options);
+
     /// <summary>
     /// Returns the table's schema.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<SchemaField[]> Schema();
+
     /// <summary>
     /// Records `columns` as the table's unenforced primary key (not checked for uniqueness by
     /// LanceDB). Required before [`Table::enable_rte`]: the MemWAL dedups upserts by
@@ -5657,35 +6567,41 @@ internal interface ITable {
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task SetUnenforcedPrimaryKey(string[] @columns);
+
     /// <summary>
     /// Updates every row, setting each listed column to its expression.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<UpdateResult> Update(ColumnUpdate[] @columns);
+
     /// <summary>
     /// Updates rows matching a filter, setting each listed column to its
     /// expression.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<UpdateResult> UpdateWithOptions(ColumnUpdate[] @columns, UpdateOptions @options);
+
     /// <summary>
     /// Runs a nearest-neighbor vector search against `vector`, using
     /// LanceDB's defaults (top 10 by L2 distance).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> VectorSearch(float[] @vector);
+
     /// <summary>
     /// Runs a nearest-neighbor vector search against `vector` with custom
     /// options (filter, projection, limit, probing, distance metric, ...).
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<string[]> VectorSearchWithOptions(float[] @vector, VectorQueryOptions @options);
+
     /// <summary>
     /// Returns the table's current version number.
     /// </summary>
     /// <exception cref="Exception"></exception>
     Task<ulong> Version();
 }
+
 /// <summary>
 /// A handle to a LanceDB table.
 ///
@@ -5693,29 +6609,40 @@ internal interface ITable {
 /// [`crate::Connection::create_table`], or
 /// [`crate::Connection::create_empty_table`].
 /// </summary>
-internal class Table : ITable, IDisposable {
+internal class Table : ITable, IDisposable
+{
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
 
-    public Table(ulong pointer) {
+    public Table(ulong pointer)
+    {
         this.pointer = pointer;
     }
 
-    ~Table() {
+    ~Table()
+    {
         Destroy();
     }
 
-    protected void FreeRustArcPtr() {
-        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            _UniFFILib.uniffi_lancedb_uniffi_fn_free_table(this.pointer, ref status);
-        });
+    protected void FreeRustArcPtr()
+    {
+        _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.uniffi_lancedb_uniffi_fn_free_table(this.pointer, ref status);
+            }
+        );
     }
 
-    protected ulong CloneRustArcPtr() {
-        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_table(this.pointer, ref status);
-        });
+    protected ulong CloneRustArcPtr()
+    {
+        return _UniffiHelpers.RustCall(
+            (ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_clone_table(this.pointer, ref status);
+            }
+        );
     }
 
     public void Destroy()
@@ -5737,7 +6664,7 @@ internal class Table : ITable, IDisposable {
         GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
     }
 
-    private void IncrementCallCounter() 
+    private void IncrementCallCounter()
     {
         // Check and increment the call counter, to keep the object alive.
         // This needs a compare-and-set retry loop in case of concurrent updates.
@@ -5745,16 +6672,22 @@ internal class Table : ITable, IDisposable {
         do
         {
             count = Interlocked.Read(ref _callCounter);
-            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
-            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
-
+            if (count == 0L)
+                throw new System.ObjectDisposedException(
+                    String.Format("'{0}' object has already been destroyed", this.GetType().Name)
+                );
+            if (count == long.MaxValue)
+                throw new System.OverflowException(
+                    String.Format("'{0}' call counter would overflow", this.GetType().Name)
+                );
         } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
     }
 
-    private void DecrementCallCounter() 
+    private void DecrementCallCounter()
     {
         // This decrement always matches the increment we performed above.
-        if (Interlocked.Decrement(ref _callCounter) == 0) {
+        if (Interlocked.Decrement(ref _callCounter) == 0)
+        {
             FreeRustArcPtr();
         }
     }
@@ -5762,26 +6695,29 @@ internal class Table : ITable, IDisposable {
     internal void CallWithPointer(Action<ulong> action)
     {
         IncrementCallCounter();
-        try {
+        try
+        {
             action(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
     internal T CallWithPointer<T>(Func<ulong, T> func)
-    {   
+    {
         IncrementCallCounter();
-        try {
+        try
+        {
             return func(CloneRustArcPtr());
         }
-        finally {
+        finally
+        {
             DecrementCallCounter();
         }
     }
 
-    
     /// <summary>
     /// Appends rows to the table.
     ///
@@ -5789,121 +6725,172 @@ internal class Table : ITable, IDisposable {
     /// keys match the table's column names.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<AddResult> Add(string[] @rowsJson) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@rowsJson));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeAddResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<AddResult> Add(string[] @rowsJson)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@rowsJson)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeAddResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Adds `columns` to the table, filled with nulls for every existing row; every new column
     /// must therefore be nullable. Returns the commit version, or `0` if unknown.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<ulong> AddColumns(SchemaField[] @columns) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add_columns(thisPtr, FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@columns));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterUInt64.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<ulong> AddColumns(SchemaField[] @columns)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add_columns(
+                    thisPtr,
+                    FfiConverterSequenceTypeSchemaField.INSTANCE.Lower(@columns)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterUInt64.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Adds rows to the table using custom options (e.g. overwrite instead
     /// of append).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<AddResult> AddWithOptions(string[] @rowsJson, AddOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add_with_options(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@rowsJson), FfiConverterTypeAddOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeAddResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<AddResult> AddWithOptions(string[] @rowsJson, AddOptions @options)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_add_with_options(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@rowsJson),
+                    FfiConverterTypeAddOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeAddResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Checks out a specific version of the table (read-only time travel).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task Checkout(ulong @version) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkout(thisPtr, FfiConverterUInt64.INSTANCE.Lower(@version));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task Checkout(ulong @version)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkout(
+                    thisPtr,
+                    FfiConverterUInt64.INSTANCE.Lower(@version)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Checks out the latest version of the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CheckoutLatest() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkout_latest(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CheckoutLatest()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkout_latest(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Converges the MemWAL into the base table: flushes, then compacts until every
     /// generation that existed at the flush has reached the base table. Best-effort under
@@ -5911,253 +6898,346 @@ internal class Table : ITable, IDisposable {
     /// (abandoning partway is harmless). Remote tables only.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CheckpointRte(ulong? @timeoutMillis) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkpoint_rte(thisPtr, FfiConverterOptionalUInt64.INSTANCE.Lower(@timeoutMillis));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CheckpointRte(ulong? @timeoutMillis)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_checkpoint_rte(
+                    thisPtr,
+                    FfiConverterOptionalUInt64.INSTANCE.Lower(@timeoutMillis)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Drains and closes the MemWAL shard writers this handle caches, flushing pending data.
     /// Writers reopen lazily on the next MemWAL `merge_insert`; a no-op when none are cached.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CloseRteWriters() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_close_rte_writers(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CloseRteWriters()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_close_rte_writers(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs one bounded L0 -> base compaction pass per bucket. Remote tables only.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CompactRte() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_compact_rte(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CompactRte()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_compact_rte(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Counts every row in the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<ulong> CountRows() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_count_rows(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterUInt64.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<ulong> CountRows()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_count_rows(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterUInt64.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Counts rows matching a SQL filter.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<ulong> CountRowsWithFilter(string @filter) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_count_rows_with_filter(thisPtr, FfiConverterString.INSTANCE.Lower(@filter));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterUInt64.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<ulong> CountRowsWithFilter(string @filter)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_count_rows_with_filter(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@filter)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterUInt64.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Creates an index on `columns`.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CreateIndex(string[] @columns, Index @index) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_create_index(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@columns), FfiConverterTypeIndex.INSTANCE.Lower(@index));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CreateIndex(string[] @columns, Index @index)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_create_index(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@columns),
+                    FfiConverterTypeIndex.INSTANCE.Lower(@index)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Creates an index on `columns` using custom options (name, replace,
     /// train).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task CreateIndexWithOptions(string[] @columns, Index @index, CreateIndexOptions @options) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_create_index_with_options(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@columns), FfiConverterTypeIndex.INSTANCE.Lower(@index), FfiConverterTypeCreateIndexOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task CreateIndexWithOptions(
+        string[] @columns,
+        Index @index,
+        CreateIndexOptions @options
+    )
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_create_index_with_options(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@columns),
+                    FfiConverterTypeIndex.INSTANCE.Lower(@index),
+                    FfiConverterTypeCreateIndexOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Deletes rows matching a SQL predicate.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<DeleteResult> Delete(string @predicate) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_delete(thisPtr, FfiConverterString.INSTANCE.Lower(@predicate));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeDeleteResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<DeleteResult> Delete(string @predicate)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_delete(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@predicate)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeDeleteResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Removes the MemWAL write spec, closing any cached shard writers first. Errors if no
     /// spec is set.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task DisableRte() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_disable_rte(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task DisableRte()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_disable_rte(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Removes `columns` (and their data) from the table. Returns the commit version, or `0` if
     /// unknown.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<ulong> DropColumns(string[] @columns) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_drop_columns(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@columns));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterUInt64.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<ulong> DropColumns(string[] @columns)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_drop_columns(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@columns)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterUInt64.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Drops an index by name.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task DropIndex(string @name) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_drop_index(thisPtr, FfiConverterString.INSTANCE.Lower(@name));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task DropIndex(string @name)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_drop_index(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@name)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns this table's embedding registry, shared with the connection that opened or
     /// created it. Register an [`crate::EmbeddingFunction`] with it (under the name an
@@ -6166,164 +7246,243 @@ internal class Table : ITable, IDisposable {
     /// [`crate::Connection::create_table_with_embeddings`] elsewhere -- e.g. from a different
     /// connection or process, whose registry starts out empty.
     /// </summary>
-    public EmbeddingRegistry EmbeddingRegistry() {
-        return CallWithPointer(thisPtr => FfiConverterTypeEmbeddingRegistry.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_embedding_registry(thisPtr,  ref _status)
-)));
+    public EmbeddingRegistry EmbeddingRegistry()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterTypeEmbeddingRegistry.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_embedding_registry(
+                            thisPtr,
+                            ref _status
+                        )
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Installs a RTE (MemWAL) write spec, routing future upsert [`Table::merge_insert`] calls
     /// through the MemWAL and queries through its LSM tiers. Requires an unenforced primary
     /// key (see [`Table::set_unenforced_primary_key`]); errors if a spec is already set.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task EnableRte(RteWriteSpec @spec) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_enable_rte(thisPtr, FfiConverterTypeRteWriteSpec.INSTANCE.Lower(@spec));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task EnableRte(RteWriteSpec @spec)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_enable_rte(
+                    thisPtr,
+                    FfiConverterTypeRteWriteSpec.INSTANCE.Lower(@spec)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Seals every bucket's active memtable into L0 without touching the base table.
     /// Remote (LanceDB Cloud/Enterprise) tables only.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task FlushRte() {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_flush_rte(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task FlushRte()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_flush_rte(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a BM25 full-text search for `query` over every column with an FTS index (see
     /// [`crate::Index::Fts`]), returning the top 10 matches. Each row carries a `_score`
     /// column.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> FullTextSearch(string @query) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search(thisPtr, FfiConverterString.INSTANCE.Lower(@query));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> FullTextSearch(string @query)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a BM25 full-text search for `query` with custom options (searched columns, filter,
     /// projection, limit).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> FullTextSearchWithOptions(string @query, FullTextSearchOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(thisPtr, FfiConverterString.INSTANCE.Lower(@query), FfiConverterTypeFullTextSearchOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> FullTextSearchWithOptions(
+        string @query,
+        FullTextSearchOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_full_text_search_with_options(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query),
+                    FfiConverterTypeFullTextSearchOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns the installed MemWAL write spec, or `None` when the table has none.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<RteWriteSpec?> GetRteSpec() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_get_rte_spec(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterOptionalTypeRteWriteSpec.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<RteWriteSpec?> GetRteSpec()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_get_rte_spec(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterOptionalTypeRteWriteSpec.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Reads live per-bucket MemWAL state, or `None` when the table has no write spec.
     /// `include_sstable_rows` adds a row count per L0 generation (costlier). Remote tables
     /// only.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<RteStats?> GetRteStats(bool @includeSstableRows) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_get_rte_stats(thisPtr, FfiConverterBoolean.INSTANCE.Lower(@includeSstableRows));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterOptionalTypeRteStats.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<RteStats?> GetRteStats(bool @includeSstableRows)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_get_rte_stats(
+                    thisPtr,
+                    FfiConverterBoolean.INSTANCE.Lower(@includeSstableRows)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterOptionalTypeRteStats.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a hybrid search: a vector search against `vector` and a full-text search for
     /// `query`, whose results are combined by `options.reranker` (Reciprocal Rank Fusion by
@@ -6334,52 +7493,83 @@ internal class Table : ITable, IDisposable {
     /// longer mean the same thing on every row.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> HybridSearch(string @query, float[] @vector, HybridQueryOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_hybrid_search(thisPtr, FfiConverterString.INSTANCE.Lower(@query), FfiConverterSequenceFloat.INSTANCE.Lower(@vector), FfiConverterTypeHybridQueryOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> HybridSearch(
+        string @query,
+        float[] @vector,
+        HybridQueryOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_hybrid_search(
+                    thisPtr,
+                    FfiConverterString.INSTANCE.Lower(@query),
+                    FfiConverterSequenceFloat.INSTANCE.Lower(@vector),
+                    FfiConverterTypeHybridQueryOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Lists every index currently configured on the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<IndexInfo[]> ListIndices() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_list_indices(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceTypeIndexInfo.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<IndexInfo[]> ListIndices()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_list_indices(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceTypeIndexInfo.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Merges rows into the table: matches each source row to target rows on `options.on`, then
     /// updates, inserts and/or deletes as `options` requests.
@@ -6394,324 +7584,453 @@ internal class Table : ITable, IDisposable {
     /// same shard.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<MergeResult> MergeInsert(string[] @rowsJson, MergeInsertOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_merge_insert(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@rowsJson), FfiConverterTypeMergeInsertOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeMergeResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<MergeResult> MergeInsert(string[] @rowsJson, MergeInsertOptions @options)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_merge_insert(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@rowsJson),
+                    FfiConverterTypeMergeInsertOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeMergeResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns the table's name.
     /// </summary>
-    public string Name() {
-        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_name(thisPtr,  ref _status)
-)));
+    public string Name()
+    {
+        return CallWithPointer(thisPtr =>
+            FfiConverterString.INSTANCE.Lift(
+                _UniffiHelpers.RustCall(
+                    (ref UniffiRustCallStatus _status) =>
+                        _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_name(thisPtr, ref _status)
+                )
+            )
+        );
     }
-    
-    
+
     /// <summary>
     /// Runs a plain (non-vector) query over the table, returning every
     /// matching row.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> Query() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_query(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> Query()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_query(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a plain (non-vector) query with a filter, projection, and/or
     /// row limit.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> QueryWithOptions(QueryOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_query_with_options(thisPtr, FfiConverterTypeQueryOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> QueryWithOptions(QueryOptions @options)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_query_with_options(
+                    thisPtr,
+                    FfiConverterTypeQueryOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns the table's schema.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<SchemaField[]> Schema() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_schema(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceTypeSchemaField.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<SchemaField[]> Schema()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_schema(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceTypeSchemaField.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Records `columns` as the table's unenforced primary key (not checked for uniqueness by
     /// LanceDB). Required before [`Table::enable_rte`]: the MemWAL dedups upserts by
     /// this key.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task SetUnenforcedPrimaryKey(string[] @columns) {await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_set_unenforced_primary_key(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@columns));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task SetUnenforcedPrimaryKey(string[] @columns)
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_set_unenforced_primary_key(
+                    thisPtr,
+                    FfiConverterSequenceString.INSTANCE.Lower(@columns)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_void(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_void(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Updates every row, setting each listed column to its expression.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<UpdateResult> Update(ColumnUpdate[] @columns) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_update(thisPtr, FfiConverterSequenceTypeColumnUpdate.INSTANCE.Lower(@columns));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeUpdateResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<UpdateResult> Update(ColumnUpdate[] @columns)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_update(
+                    thisPtr,
+                    FfiConverterSequenceTypeColumnUpdate.INSTANCE.Lower(@columns)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeUpdateResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Updates rows matching a filter, setting each listed column to its
     /// expression.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<UpdateResult> UpdateWithOptions(ColumnUpdate[] @columns, UpdateOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_update_with_options(thisPtr, FfiConverterSequenceTypeColumnUpdate.INSTANCE.Lower(@columns), FfiConverterTypeUpdateOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterTypeUpdateResult.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<UpdateResult> UpdateWithOptions(
+        ColumnUpdate[] @columns,
+        UpdateOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_update_with_options(
+                    thisPtr,
+                    FfiConverterSequenceTypeColumnUpdate.INSTANCE.Lower(@columns),
+                    FfiConverterTypeUpdateOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterTypeUpdateResult.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a nearest-neighbor vector search against `vector`, using
     /// LanceDB's defaults (top 10 by L2 distance).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> VectorSearch(float[] @vector) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_vector_search(thisPtr, FfiConverterSequenceFloat.INSTANCE.Lower(@vector));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> VectorSearch(float[] @vector)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_vector_search(
+                    thisPtr,
+                    FfiConverterSequenceFloat.INSTANCE.Lower(@vector)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Runs a nearest-neighbor vector search against `vector` with custom
     /// options (filter, projection, limit, probing, distance metric, ...).
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<string[]> VectorSearchWithOptions(float[] @vector, VectorQueryOptions @options) {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_vector_search_with_options(thisPtr, FfiConverterSequenceFloat.INSTANCE.Lower(@vector), FfiConverterTypeVectorQueryOptions.INSTANCE.Lower(@options));
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
-        // Lift
-        (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<string[]> VectorSearchWithOptions(
+        float[] @vector,
+        VectorQueryOptions @options
+    )
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_vector_search_with_options(
+                    thisPtr,
+                    FfiConverterSequenceFloat.INSTANCE.Lower(@vector),
+                    FfiConverterTypeVectorQueryOptions.INSTANCE.Lower(@options)
+                );
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
+
     /// <summary>
     /// Returns the table's current version number.
     /// </summary>
     /// <exception cref="Exception"></exception>
-    public async Task<ulong> Version() {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        CallWithPointer(thisPtr => {
-            return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_version(thisPtr);
-        }),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterUInt64.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
+    public async Task<ulong> Version()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_version(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterUInt64.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
     }
-    
-
-    
 }
-class FfiConverterTypeTable: FfiConverter<Table, ulong> {
+
+class FfiConverterTypeTable : FfiConverter<Table, ulong>
+{
     public static FfiConverterTypeTable INSTANCE = new FfiConverterTypeTable();
 
-
-    public override ulong Lower(Table value) {
+    public override ulong Lower(Table value)
+    {
         return value.CallWithPointer(thisPtr => thisPtr);
     }
 
-    public override Table Lift(ulong value) {
+    public override Table Lift(ulong value)
+    {
         return new Table(value);
     }
 
-    public override Table Read(BigEndianStream stream) {
+    public override Table Read(BigEndianStream stream)
+    {
         return Lift(stream.ReadULong());
     }
 
-    public override int AllocationSize(Table value) {
+    public override int AllocationSize(Table value)
+    {
         return 8;
     }
 
-    public override void Write(Table value, BigEndianStream stream) {
+    public override void Write(Table value, BigEndianStream stream)
+    {
         stream.WriteULong(Lower(value));
     }
 }
 
-
-
 /// <summary>
 /// Options for [`crate::Table::add_with_options`].
 /// </summary>
-internal record AddOptions (
-    AddMode Mode
-) {
-}
+internal record AddOptions(AddMode Mode) { }
 
-class FfiConverterTypeAddOptions: FfiConverterRustBuffer<AddOptions> {
+class FfiConverterTypeAddOptions : FfiConverterRustBuffer<AddOptions>
+{
     public static FfiConverterTypeAddOptions INSTANCE = new FfiConverterTypeAddOptions();
 
-    public override AddOptions Read(BigEndianStream stream) {
-        return new AddOptions(
-            Mode: FfiConverterTypeAddMode.INSTANCE.Read(stream)
-        );
+    public override AddOptions Read(BigEndianStream stream)
+    {
+        return new AddOptions(Mode: FfiConverterTypeAddMode.INSTANCE.Read(stream));
     }
 
-    public override int AllocationSize(AddOptions value) {
-        return 0
-            + FfiConverterTypeAddMode.INSTANCE.AllocationSize(value.Mode);
+    public override int AllocationSize(AddOptions value)
+    {
+        return 0 + FfiConverterTypeAddMode.INSTANCE.AllocationSize(value.Mode);
     }
 
-    public override void Write(AddOptions value, BigEndianStream stream) {
-            FfiConverterTypeAddMode.INSTANCE.Write(value.Mode, stream);
+    public override void Write(AddOptions value, BigEndianStream stream)
+    {
+        FfiConverterTypeAddMode.INSTANCE.Write(value.Mode, stream);
     }
 }
-
-
 
 /// <summary>
 /// Metadata returned by [`crate::Table::add`] and
@@ -6720,34 +8039,32 @@ class FfiConverterTypeAddOptions: FfiConverterRustBuffer<AddOptions> {
 /// <param name="Version">
 /// The commit version associated with the write, or `0` if unknown.
 /// </param>
-internal record AddResult (
+internal record AddResult(
     /// <summary>
     /// The commit version associated with the write, or `0` if unknown.
     /// </summary>
     ulong Version
-) {
-}
+) { }
 
-class FfiConverterTypeAddResult: FfiConverterRustBuffer<AddResult> {
+class FfiConverterTypeAddResult : FfiConverterRustBuffer<AddResult>
+{
     public static FfiConverterTypeAddResult INSTANCE = new FfiConverterTypeAddResult();
 
-    public override AddResult Read(BigEndianStream stream) {
-        return new AddResult(
-            Version: FfiConverterUInt64.INSTANCE.Read(stream)
-        );
+    public override AddResult Read(BigEndianStream stream)
+    {
+        return new AddResult(Version: FfiConverterUInt64.INSTANCE.Read(stream));
     }
 
-    public override int AllocationSize(AddResult value) {
-        return 0
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version);
+    public override int AllocationSize(AddResult value)
+    {
+        return 0 + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version);
     }
 
-    public override void Write(AddResult value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
+    public override void Write(AddResult value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_bedrock`]. `lancedb`'s own
@@ -6768,31 +8085,33 @@ class FfiConverterTypeAddResult: FfiConverterRustBuffer<AddResult> {
 /// Explicit static credentials. Both must be set together; `session_token` is optional and
 /// only meaningful alongside temporary credentials.
 /// </param>
-internal record BedrockEmbeddingConfig (
-    BedrockEmbeddingModel Model, 
+internal record BedrockEmbeddingConfig(
+    BedrockEmbeddingModel Model,
     /// <summary>
     /// AWS region, e.g. `"us-east-1"`. Falls back to the standard AWS region provider chain
     /// when absent.
     /// </summary>
-    string? Region, 
+    string? Region,
     /// <summary>
     /// Overrides the Bedrock runtime endpoint (e.g. for a VPC endpoint or test double).
     /// </summary>
-    string? EndpointUrl, 
+    string? EndpointUrl,
     /// <summary>
     /// Explicit static credentials. Both must be set together; `session_token` is optional and
     /// only meaningful alongside temporary credentials.
     /// </summary>
-    string? AccessKeyId, 
-    string? SecretAccessKey, 
+    string? AccessKeyId,
+    string? SecretAccessKey,
     string? SessionToken
-) {
-}
+) { }
 
-class FfiConverterTypeBedrockEmbeddingConfig: FfiConverterRustBuffer<BedrockEmbeddingConfig> {
-    public static FfiConverterTypeBedrockEmbeddingConfig INSTANCE = new FfiConverterTypeBedrockEmbeddingConfig();
+class FfiConverterTypeBedrockEmbeddingConfig : FfiConverterRustBuffer<BedrockEmbeddingConfig>
+{
+    public static FfiConverterTypeBedrockEmbeddingConfig INSTANCE =
+        new FfiConverterTypeBedrockEmbeddingConfig();
 
-    public override BedrockEmbeddingConfig Read(BigEndianStream stream) {
+    public override BedrockEmbeddingConfig Read(BigEndianStream stream)
+    {
         return new BedrockEmbeddingConfig(
             Model: FfiConverterTypeBedrockEmbeddingModel.INSTANCE.Read(stream),
             Region: FfiConverterOptionalString.INSTANCE.Read(stream),
@@ -6803,7 +8122,8 @@ class FfiConverterTypeBedrockEmbeddingConfig: FfiConverterRustBuffer<BedrockEmbe
         );
     }
 
-    public override int AllocationSize(BedrockEmbeddingConfig value) {
+    public override int AllocationSize(BedrockEmbeddingConfig value)
+    {
         return 0
             + FfiConverterTypeBedrockEmbeddingModel.INSTANCE.AllocationSize(value.Model)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Region)
@@ -6813,17 +8133,16 @@ class FfiConverterTypeBedrockEmbeddingConfig: FfiConverterRustBuffer<BedrockEmbe
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.SessionToken);
     }
 
-    public override void Write(BedrockEmbeddingConfig value, BigEndianStream stream) {
-            FfiConverterTypeBedrockEmbeddingModel.INSTANCE.Write(value.Model, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Region, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.EndpointUrl, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.AccessKeyId, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.SecretAccessKey, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.SessionToken, stream);
+    public override void Write(BedrockEmbeddingConfig value, BigEndianStream stream)
+    {
+        FfiConverterTypeBedrockEmbeddingModel.INSTANCE.Write(value.Model, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Region, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.EndpointUrl, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.AccessKeyId, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.SecretAccessKey, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.SessionToken, stream);
     }
 }
-
-
 
 /// <summary>
 /// HTTP client configuration for a LanceDB Cloud/Enterprise connection. See
@@ -6852,46 +8171,47 @@ class FfiConverterTypeBedrockEmbeddingConfig: FfiConverterRustBuffer<BedrockEmbe
 /// Maximum wall-clock time (milliseconds) to spend uploading a single insert HTTP
 /// request part.
 /// </param>
-internal record ClientConfig (
-    TimeoutConfig TimeoutConfig, 
-    RetryConfig RetryConfig, 
+internal record ClientConfig(
+    TimeoutConfig TimeoutConfig,
+    RetryConfig RetryConfig,
     /// <summary>
     /// User agent to send with requests. When absent, LanceDB's own default is used.
     /// </summary>
-    string? UserAgent, 
+    string? UserAgent,
     /// <summary>
     /// Extra headers to send with every request.
     /// </summary>
-    Dictionary<string, string> ExtraHeaders, 
+    Dictionary<string, string> ExtraHeaders,
     /// <summary>
     /// Delimiter used when constructing object identifiers, if not the default.
     /// </summary>
-    string? IdDelimiter, 
+    string? IdDelimiter,
     /// <summary>
     /// mTLS configuration.
     /// </summary>
-    TlsConfig? TlsConfig, 
+    TlsConfig? TlsConfig,
     /// <summary>
     /// User identifier sent as the `x-lancedb-user-id` header, for tracking purposes.
     /// </summary>
-    string? UserId, 
+    string? UserId,
     /// <summary>
     /// Maximum bytes to send in a single insert HTTP request before splitting into
     /// multiple parts. `Some(0)` disables splitting.
     /// </summary>
-    ulong? MaxBytesPerRequest, 
+    ulong? MaxBytesPerRequest,
     /// <summary>
     /// Maximum wall-clock time (milliseconds) to spend uploading a single insert HTTP
     /// request part.
     /// </summary>
     ulong? MaxRequestDurationMillis
-) {
-}
+) { }
 
-class FfiConverterTypeClientConfig: FfiConverterRustBuffer<ClientConfig> {
+class FfiConverterTypeClientConfig : FfiConverterRustBuffer<ClientConfig>
+{
     public static FfiConverterTypeClientConfig INSTANCE = new FfiConverterTypeClientConfig();
 
-    public override ClientConfig Read(BigEndianStream stream) {
+    public override ClientConfig Read(BigEndianStream stream)
+    {
         return new ClientConfig(
             TimeoutConfig: FfiConverterTypeTimeoutConfig.INSTANCE.Read(stream),
             RetryConfig: FfiConverterTypeRetryConfig.INSTANCE.Read(stream),
@@ -6905,7 +8225,8 @@ class FfiConverterTypeClientConfig: FfiConverterRustBuffer<ClientConfig> {
         );
     }
 
-    public override int AllocationSize(ClientConfig value) {
+    public override int AllocationSize(ClientConfig value)
+    {
         return 0
             + FfiConverterTypeTimeoutConfig.INSTANCE.AllocationSize(value.TimeoutConfig)
             + FfiConverterTypeRetryConfig.INSTANCE.AllocationSize(value.RetryConfig)
@@ -6918,20 +8239,19 @@ class FfiConverterTypeClientConfig: FfiConverterRustBuffer<ClientConfig> {
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MaxRequestDurationMillis);
     }
 
-    public override void Write(ClientConfig value, BigEndianStream stream) {
-            FfiConverterTypeTimeoutConfig.INSTANCE.Write(value.TimeoutConfig, stream);
-            FfiConverterTypeRetryConfig.INSTANCE.Write(value.RetryConfig, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.UserAgent, stream);
-            FfiConverterDictionaryStringString.INSTANCE.Write(value.ExtraHeaders, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.IdDelimiter, stream);
-            FfiConverterOptionalTypeTlsConfig.INSTANCE.Write(value.TlsConfig, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.UserId, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.MaxBytesPerRequest, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.MaxRequestDurationMillis, stream);
+    public override void Write(ClientConfig value, BigEndianStream stream)
+    {
+        FfiConverterTypeTimeoutConfig.INSTANCE.Write(value.TimeoutConfig, stream);
+        FfiConverterTypeRetryConfig.INSTANCE.Write(value.RetryConfig, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.UserAgent, stream);
+        FfiConverterDictionaryStringString.INSTANCE.Write(value.ExtraHeaders, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.IdDelimiter, stream);
+        FfiConverterOptionalTypeTlsConfig.INSTANCE.Write(value.TlsConfig, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.UserId, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.MaxBytesPerRequest, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.MaxRequestDurationMillis, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_cohere`]. Calls Cohere's Embed API
@@ -6956,37 +8276,39 @@ class FfiConverterTypeClientConfig: FfiConverterRustBuffer<ClientConfig> {
 /// <param name="ApiBase">
 /// Overrides the default `https://api.cohere.com` base URL.
 /// </param>
-internal record CohereEmbeddingConfig (
-    string ApiKey, 
+internal record CohereEmbeddingConfig(
+    string ApiKey,
     /// <summary>
     /// e.g. `"embed-english-v3.0"`, `"embed-multilingual-v3.0"`, `"embed-english-light-v3.0"`.
     /// See <https://docs.cohere.com/docs/cohere-embed> for the full, evolving model list.
     /// </summary>
-    string Model, 
+    string Model,
     /// <summary>
     /// Output vector dimension for `model` (e.g. 1024 for `embed-english-v3.0`, 384 for
     /// `embed-english-light-v3.0`). Cohere has no small fixed model enum the way OpenAI/Bedrock
     /// do, and no API to discover this without spending a real request, so it must be supplied
     /// explicitly.
     /// </summary>
-    uint Dimension, 
+    uint Dimension,
     /// <summary>
     /// `search_document`, `search_query`, `classification`, or `clustering`; required by
     /// Cohere's v3 embedding models. Defaults to `search_document` for
     /// `compute_source_embeddings` and `search_query` for `compute_query_embeddings`.
     /// </summary>
-    string? InputType, 
+    string? InputType,
     /// <summary>
     /// Overrides the default `https://api.cohere.com` base URL.
     /// </summary>
     string? ApiBase
-) {
-}
+) { }
 
-class FfiConverterTypeCohereEmbeddingConfig: FfiConverterRustBuffer<CohereEmbeddingConfig> {
-    public static FfiConverterTypeCohereEmbeddingConfig INSTANCE = new FfiConverterTypeCohereEmbeddingConfig();
+class FfiConverterTypeCohereEmbeddingConfig : FfiConverterRustBuffer<CohereEmbeddingConfig>
+{
+    public static FfiConverterTypeCohereEmbeddingConfig INSTANCE =
+        new FfiConverterTypeCohereEmbeddingConfig();
 
-    public override CohereEmbeddingConfig Read(BigEndianStream stream) {
+    public override CohereEmbeddingConfig Read(BigEndianStream stream)
+    {
         return new CohereEmbeddingConfig(
             ApiKey: FfiConverterString.INSTANCE.Read(stream),
             Model: FfiConverterString.INSTANCE.Read(stream),
@@ -6996,7 +8318,8 @@ class FfiConverterTypeCohereEmbeddingConfig: FfiConverterRustBuffer<CohereEmbedd
         );
     }
 
-    public override int AllocationSize(CohereEmbeddingConfig value) {
+    public override int AllocationSize(CohereEmbeddingConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterString.INSTANCE.AllocationSize(value.Model)
@@ -7005,16 +8328,15 @@ class FfiConverterTypeCohereEmbeddingConfig: FfiConverterRustBuffer<CohereEmbedd
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiBase);
     }
 
-    public override void Write(CohereEmbeddingConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterString.INSTANCE.Write(value.Model, stream);
-            FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.InputType, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+    public override void Write(CohereEmbeddingConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterString.INSTANCE.Write(value.Model, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.InputType, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`Reranker::cohere`]. Calls Cohere's Rerank API
@@ -7030,28 +8352,30 @@ class FfiConverterTypeCohereEmbeddingConfig: FfiConverterRustBuffer<CohereEmbedd
 /// <param name="ApiBase">
 /// Overrides the default `https://api.cohere.com` base URL.
 /// </param>
-internal record CohereRerankerConfig (
-    string ApiKey, 
+internal record CohereRerankerConfig(
+    string ApiKey,
     /// <summary>
     /// The text column whose values are sent to Cohere as the documents to rerank.
     /// </summary>
-    string Column, 
+    string Column,
     /// <summary>
     /// Defaults to `"rerank-v3.5"`. See <https://docs.cohere.com/docs/rerank> for the full,
     /// evolving model list.
     /// </summary>
-    string? Model, 
+    string? Model,
     /// <summary>
     /// Overrides the default `https://api.cohere.com` base URL.
     /// </summary>
     string? ApiBase
-) {
-}
+) { }
 
-class FfiConverterTypeCohereRerankerConfig: FfiConverterRustBuffer<CohereRerankerConfig> {
-    public static FfiConverterTypeCohereRerankerConfig INSTANCE = new FfiConverterTypeCohereRerankerConfig();
+class FfiConverterTypeCohereRerankerConfig : FfiConverterRustBuffer<CohereRerankerConfig>
+{
+    public static FfiConverterTypeCohereRerankerConfig INSTANCE =
+        new FfiConverterTypeCohereRerankerConfig();
 
-    public override CohereRerankerConfig Read(BigEndianStream stream) {
+    public override CohereRerankerConfig Read(BigEndianStream stream)
+    {
         return new CohereRerankerConfig(
             ApiKey: FfiConverterString.INSTANCE.Read(stream),
             Column: FfiConverterString.INSTANCE.Read(stream),
@@ -7060,7 +8384,8 @@ class FfiConverterTypeCohereRerankerConfig: FfiConverterRustBuffer<CohereReranke
         );
     }
 
-    public override int AllocationSize(CohereRerankerConfig value) {
+    public override int AllocationSize(CohereRerankerConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterString.INSTANCE.AllocationSize(value.Column)
@@ -7068,15 +8393,14 @@ class FfiConverterTypeCohereRerankerConfig: FfiConverterRustBuffer<CohereReranke
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiBase);
     }
 
-    public override void Write(CohereRerankerConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterString.INSTANCE.Write(value.Column, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Model, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+    public override void Write(CohereRerankerConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterString.INSTANCE.Write(value.Column, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Model, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
     }
 }
-
-
 
 /// <summary>
 /// One `SET column = expression` clause for [`crate::Table::update`] and
@@ -7085,35 +8409,33 @@ class FfiConverterTypeCohereRerankerConfig: FfiConverterRustBuffer<CohereReranke
 /// `expression` is a SQL expression evaluated against the existing row, for
 /// example `"price"` (copy another column) or `"price * 1.1"`.
 /// </summary>
-internal record ColumnUpdate (
-    string Column, 
-    string Expression
-) {
-}
+internal record ColumnUpdate(string Column, string Expression) { }
 
-class FfiConverterTypeColumnUpdate: FfiConverterRustBuffer<ColumnUpdate> {
+class FfiConverterTypeColumnUpdate : FfiConverterRustBuffer<ColumnUpdate>
+{
     public static FfiConverterTypeColumnUpdate INSTANCE = new FfiConverterTypeColumnUpdate();
 
-    public override ColumnUpdate Read(BigEndianStream stream) {
+    public override ColumnUpdate Read(BigEndianStream stream)
+    {
         return new ColumnUpdate(
             Column: FfiConverterString.INSTANCE.Read(stream),
             Expression: FfiConverterString.INSTANCE.Read(stream)
         );
     }
 
-    public override int AllocationSize(ColumnUpdate value) {
+    public override int AllocationSize(ColumnUpdate value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.Column)
             + FfiConverterString.INSTANCE.AllocationSize(value.Expression);
     }
 
-    public override void Write(ColumnUpdate value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.Column, stream);
-            FfiConverterString.INSTANCE.Write(value.Expression, stream);
+    public override void Write(ColumnUpdate value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.Column, stream);
+        FfiConverterString.INSTANCE.Write(value.Expression, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::connect_with_options`].
@@ -7159,52 +8481,52 @@ class FfiConverterTypeColumnUpdate: FfiConverterRustBuffer<ColumnUpdate> {
 /// absent, the connection gets a fresh, empty registry -- reachable afterwards via
 /// [`crate::Connection::embedding_registry`].
 /// </param>
-internal record ConnectOptions (
+internal record ConnectOptions(
     /// <summary>
     /// API key for LanceDB Cloud/Enterprise connections.
     /// </summary>
-    string? ApiKey, 
+    string? ApiKey,
     /// <summary>
     /// Region for LanceDB Cloud/Enterprise connections.
     /// </summary>
-    string? Region, 
+    string? Region,
     /// <summary>
     /// Overrides the LanceDB Cloud/Enterprise REST host. Ignored for other URIs.
     /// </summary>
-    string? HostOverride, 
+    string? HostOverride,
     /// <summary>
     /// Overrides the LanceDB Cloud/Enterprise SQL service host. Ignored for other URIs.
     /// </summary>
-    string? SqlHostOverride, 
+    string? SqlHostOverride,
     /// <summary>
     /// Storage backend options (e.g. S3/GCS/Azure credentials), passed
     /// through to the underlying object store.
     /// </summary>
-    Dictionary<string, string> StorageOptions, 
+    Dictionary<string, string> StorageOptions,
     /// <summary>
     /// Additional properties passed through to the equivalent namespace client.
     /// </summary>
-    Dictionary<string, string> NamespaceClientProperties, 
+    Dictionary<string, string> NamespaceClientProperties,
     /// <summary>
     /// Enables manifest-backed directory namespace mode for local native connections.
     /// </summary>
-    bool ManifestEnabled, 
+    bool ManifestEnabled,
     /// <summary>
     /// How often to check for updates from other processes, in milliseconds. When
     /// absent, read consistency is not checked (the default, and fastest for reads).
     /// `0` checks on every read (strongest consistency); a positive value is an
     /// eventual-consistency compromise between the two.
     /// </summary>
-    ulong? ReadConsistencyIntervalMillis, 
+    ulong? ReadConsistencyIntervalMillis,
     /// <summary>
     /// HTTP client configuration for LanceDB Cloud/Enterprise connections.
     /// </summary>
-    ClientConfig? ClientConfig, 
+    ClientConfig? ClientConfig,
     /// <summary>
     /// OAuth configuration for LanceDB Cloud/Enterprise connections. Cannot be combined
     /// with `api_key`.
     /// </summary>
-    OAuthConfig? OauthConfig, 
+    OAuthConfig? OauthConfig,
     /// <summary>
     /// A custom [`crate::EmbeddingRegistry`] to use for this connection, e.g. one already
     /// populated with functions registered via [`crate::EmbeddingRegistry::register`]. When
@@ -7212,9 +8534,11 @@ internal record ConnectOptions (
     /// [`crate::Connection::embedding_registry`].
     /// </summary>
     EmbeddingRegistry? EmbeddingRegistry
-) : IDisposable {
-    public void Dispose() {
-    FFIObjectUtil.DisposeAll(
+) : IDisposable
+{
+    public void Dispose()
+    {
+        FFIObjectUtil.DisposeAll(
             this.ApiKey,
             this.Region,
             this.HostOverride,
@@ -7225,14 +8549,17 @@ internal record ConnectOptions (
             this.ReadConsistencyIntervalMillis,
             this.ClientConfig,
             this.OauthConfig,
-            this.EmbeddingRegistry);
+            this.EmbeddingRegistry
+        );
     }
 }
 
-class FfiConverterTypeConnectOptions: FfiConverterRustBuffer<ConnectOptions> {
+class FfiConverterTypeConnectOptions : FfiConverterRustBuffer<ConnectOptions>
+{
     public static FfiConverterTypeConnectOptions INSTANCE = new FfiConverterTypeConnectOptions();
 
-    public override ConnectOptions Read(BigEndianStream stream) {
+    public override ConnectOptions Read(BigEndianStream stream)
+    {
         return new ConnectOptions(
             ApiKey: FfiConverterOptionalString.INSTANCE.Read(stream),
             Region: FfiConverterOptionalString.INSTANCE.Read(stream),
@@ -7248,37 +8575,43 @@ class FfiConverterTypeConnectOptions: FfiConverterRustBuffer<ConnectOptions> {
         );
     }
 
-    public override int AllocationSize(ConnectOptions value) {
+    public override int AllocationSize(ConnectOptions value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Region)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.HostOverride)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.SqlHostOverride)
             + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(value.StorageOptions)
-            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(value.NamespaceClientProperties)
+            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(
+                value.NamespaceClientProperties
+            )
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.ManifestEnabled)
-            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.ReadConsistencyIntervalMillis)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(
+                value.ReadConsistencyIntervalMillis
+            )
             + FfiConverterOptionalTypeClientConfig.INSTANCE.AllocationSize(value.ClientConfig)
             + FfiConverterOptionalTypeOAuthConfig.INSTANCE.AllocationSize(value.OauthConfig)
-            + FfiConverterOptionalTypeEmbeddingRegistry.INSTANCE.AllocationSize(value.EmbeddingRegistry);
+            + FfiConverterOptionalTypeEmbeddingRegistry.INSTANCE.AllocationSize(
+                value.EmbeddingRegistry
+            );
     }
 
-    public override void Write(ConnectOptions value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Region, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.HostOverride, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.SqlHostOverride, stream);
-            FfiConverterDictionaryStringString.INSTANCE.Write(value.StorageOptions, stream);
-            FfiConverterDictionaryStringString.INSTANCE.Write(value.NamespaceClientProperties, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.ManifestEnabled, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.ReadConsistencyIntervalMillis, stream);
-            FfiConverterOptionalTypeClientConfig.INSTANCE.Write(value.ClientConfig, stream);
-            FfiConverterOptionalTypeOAuthConfig.INSTANCE.Write(value.OauthConfig, stream);
-            FfiConverterOptionalTypeEmbeddingRegistry.INSTANCE.Write(value.EmbeddingRegistry, stream);
+    public override void Write(ConnectOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Region, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.HostOverride, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.SqlHostOverride, stream);
+        FfiConverterDictionaryStringString.INSTANCE.Write(value.StorageOptions, stream);
+        FfiConverterDictionaryStringString.INSTANCE.Write(value.NamespaceClientProperties, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.ManifestEnabled, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.ReadConsistencyIntervalMillis, stream);
+        FfiConverterOptionalTypeClientConfig.INSTANCE.Write(value.ClientConfig, stream);
+        FfiConverterOptionalTypeOAuthConfig.INSTANCE.Write(value.OauthConfig, stream);
+        FfiConverterOptionalTypeEmbeddingRegistry.INSTANCE.Write(value.EmbeddingRegistry, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::create_index_with_options`].
@@ -7294,28 +8627,30 @@ class FfiConverterTypeConnectOptions: FfiConverterRustBuffer<ConnectOptions> {
 /// Train the index on existing data. Set to `false` to create an empty
 /// index for a scalar column that will be trained incrementally.
 /// </param>
-internal record CreateIndexOptions (
+internal record CreateIndexOptions(
     /// <summary>
     /// A custom name for the index. When absent, LanceDB derives one from
     /// the indexed columns.
     /// </summary>
-    string? Name, 
+    string? Name,
     /// <summary>
     /// Replace an existing index with the same name, if one exists.
     /// </summary>
-    bool Replace, 
+    bool Replace,
     /// <summary>
     /// Train the index on existing data. Set to `false` to create an empty
     /// index for a scalar column that will be trained incrementally.
     /// </summary>
     bool Train
-) {
-}
+) { }
 
-class FfiConverterTypeCreateIndexOptions: FfiConverterRustBuffer<CreateIndexOptions> {
-    public static FfiConverterTypeCreateIndexOptions INSTANCE = new FfiConverterTypeCreateIndexOptions();
+class FfiConverterTypeCreateIndexOptions : FfiConverterRustBuffer<CreateIndexOptions>
+{
+    public static FfiConverterTypeCreateIndexOptions INSTANCE =
+        new FfiConverterTypeCreateIndexOptions();
 
-    public override CreateIndexOptions Read(BigEndianStream stream) {
+    public override CreateIndexOptions Read(BigEndianStream stream)
+    {
         return new CreateIndexOptions(
             Name: FfiConverterOptionalString.INSTANCE.Read(stream),
             Replace: FfiConverterBoolean.INSTANCE.Read(stream),
@@ -7323,21 +8658,21 @@ class FfiConverterTypeCreateIndexOptions: FfiConverterRustBuffer<CreateIndexOpti
         );
     }
 
-    public override int AllocationSize(CreateIndexOptions value) {
+    public override int AllocationSize(CreateIndexOptions value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.Replace)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.Train);
     }
 
-    public override void Write(CreateIndexOptions value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.Replace, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.Train, stream);
+    public override void Write(CreateIndexOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.Replace, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.Train, stream);
     }
 }
-
-
 
 /// <summary>
 /// Metadata returned by [`crate::Table::delete`].
@@ -7345,38 +8680,39 @@ class FfiConverterTypeCreateIndexOptions: FfiConverterRustBuffer<CreateIndexOpti
 /// <param name="Version">
 /// The commit version associated with the delete, or `0` if unknown.
 /// </param>
-internal record DeleteResult (
-    ulong NumDeletedRows, 
+internal record DeleteResult(
+    ulong NumDeletedRows,
     /// <summary>
     /// The commit version associated with the delete, or `0` if unknown.
     /// </summary>
     ulong Version
-) {
-}
+) { }
 
-class FfiConverterTypeDeleteResult: FfiConverterRustBuffer<DeleteResult> {
+class FfiConverterTypeDeleteResult : FfiConverterRustBuffer<DeleteResult>
+{
     public static FfiConverterTypeDeleteResult INSTANCE = new FfiConverterTypeDeleteResult();
 
-    public override DeleteResult Read(BigEndianStream stream) {
+    public override DeleteResult Read(BigEndianStream stream)
+    {
         return new DeleteResult(
             NumDeletedRows: FfiConverterUInt64.INSTANCE.Read(stream),
             Version: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
-    public override int AllocationSize(DeleteResult value) {
+    public override int AllocationSize(DeleteResult value)
+    {
         return 0
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.NumDeletedRows)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version);
     }
 
-    public override void Write(DeleteResult value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.NumDeletedRows, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
+    public override void Write(DeleteResult value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.NumDeletedRows, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
     }
 }
-
-
 
 /// <summary>
 /// An embedding column definition: mirrors
@@ -7391,26 +8727,27 @@ class FfiConverterTypeDeleteResult: FfiConverterRustBuffer<DeleteResult> {
 /// <param name="EmbeddingName">
 /// The name an [`EmbeddingFunction`] was registered under in the [`EmbeddingRegistry`].
 /// </param>
-internal record EmbeddingColumn (
+internal record EmbeddingColumn(
     /// <summary>
     /// The name of the source (text) column in the input data.
     /// </summary>
-    string SourceColumn, 
+    string SourceColumn,
     /// <summary>
     /// The name of the embedding column. When absent, defaults to `{source_column}_embedding`.
     /// </summary>
-    string? DestColumn, 
+    string? DestColumn,
     /// <summary>
     /// The name an [`EmbeddingFunction`] was registered under in the [`EmbeddingRegistry`].
     /// </summary>
     string EmbeddingName
-) {
-}
+) { }
 
-class FfiConverterTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingColumn> {
+class FfiConverterTypeEmbeddingColumn : FfiConverterRustBuffer<EmbeddingColumn>
+{
     public static FfiConverterTypeEmbeddingColumn INSTANCE = new FfiConverterTypeEmbeddingColumn();
 
-    public override EmbeddingColumn Read(BigEndianStream stream) {
+    public override EmbeddingColumn Read(BigEndianStream stream)
+    {
         return new EmbeddingColumn(
             SourceColumn: FfiConverterString.INSTANCE.Read(stream),
             DestColumn: FfiConverterOptionalString.INSTANCE.Read(stream),
@@ -7418,21 +8755,21 @@ class FfiConverterTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingColumn> {
         );
     }
 
-    public override int AllocationSize(EmbeddingColumn value) {
+    public override int AllocationSize(EmbeddingColumn value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.SourceColumn)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.DestColumn)
             + FfiConverterString.INSTANCE.AllocationSize(value.EmbeddingName);
     }
 
-    public override void Write(EmbeddingColumn value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.SourceColumn, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.DestColumn, stream);
-            FfiConverterString.INSTANCE.Write(value.EmbeddingName, stream);
+    public override void Write(EmbeddingColumn value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.SourceColumn, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.DestColumn, stream);
+        FfiConverterString.INSTANCE.Write(value.EmbeddingName, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::full_text_search_with_options`].
@@ -7454,36 +8791,38 @@ class FfiConverterTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingColumn> {
 /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
 /// base table only.
 /// </param>
-internal record FullTextSearchOptions (
+internal record FullTextSearchOptions(
     /// <summary>
     /// Columns to search. When absent, every column with an FTS index is searched.
     /// </summary>
-    string[]? Columns, 
+    string[]? Columns,
     /// <summary>
     /// SQL filter restricting which rows are considered.
     /// </summary>
-    string? Filter, 
+    string? Filter,
     /// <summary>
     /// Columns to project. When absent, every column is returned.
     /// </summary>
-    string[]? SelectColumns, 
+    string[]? SelectColumns,
     /// <summary>
     /// Maximum number of rows to return. Defaults to LanceDB's own default (10) when absent.
     /// </summary>
-    uint? Limit, 
+    uint? Limit,
     /// <summary>
     /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
     /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
     /// base table only.
     /// </summary>
     bool? UseRte
-) {
-}
+) { }
 
-class FfiConverterTypeFullTextSearchOptions: FfiConverterRustBuffer<FullTextSearchOptions> {
-    public static FfiConverterTypeFullTextSearchOptions INSTANCE = new FfiConverterTypeFullTextSearchOptions();
+class FfiConverterTypeFullTextSearchOptions : FfiConverterRustBuffer<FullTextSearchOptions>
+{
+    public static FfiConverterTypeFullTextSearchOptions INSTANCE =
+        new FfiConverterTypeFullTextSearchOptions();
 
-    public override FullTextSearchOptions Read(BigEndianStream stream) {
+    public override FullTextSearchOptions Read(BigEndianStream stream)
+    {
         return new FullTextSearchOptions(
             Columns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
             Filter: FfiConverterOptionalString.INSTANCE.Read(stream),
@@ -7493,7 +8832,8 @@ class FfiConverterTypeFullTextSearchOptions: FfiConverterRustBuffer<FullTextSear
         );
     }
 
-    public override int AllocationSize(FullTextSearchOptions value) {
+    public override int AllocationSize(FullTextSearchOptions value)
+    {
         return 0
             + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.Columns)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter)
@@ -7502,16 +8842,15 @@ class FfiConverterTypeFullTextSearchOptions: FfiConverterRustBuffer<FullTextSear
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseRte);
     }
 
-    public override void Write(FullTextSearchOptions value, BigEndianStream stream) {
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.Columns, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
+    public override void Write(FullTextSearchOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.Columns, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_gemini`]. Calls the Google Gemini
@@ -7537,38 +8876,40 @@ class FfiConverterTypeFullTextSearchOptions: FfiConverterRustBuffer<FullTextSear
 /// <param name="ApiBase">
 /// Overrides the default `https://generativelanguage.googleapis.com` base URL.
 /// </param>
-internal record GeminiEmbeddingConfig (
-    string ApiKey, 
+internal record GeminiEmbeddingConfig(
+    string ApiKey,
     /// <summary>
     /// e.g. `"text-embedding-004"` or `"gemini-embedding-001"`, with or without the `models/`
     /// prefix Gemini's API itself uses.
     /// </summary>
-    string Model, 
+    string Model,
     /// <summary>
     /// Output vector dimension for `model` (768 for `text-embedding-004`; `gemini-embedding-001`
     /// defaults to 3072 but supports smaller values via `output_dimensionality`, passed through
     /// as this field). Gemini has no small fixed model enum the way OpenAI/Bedrock do, so it
     /// must be supplied explicitly.
     /// </summary>
-    uint Dimension, 
+    uint Dimension,
     /// <summary>
     /// `RETRIEVAL_DOCUMENT`, `RETRIEVAL_QUERY`, `SEMANTIC_SIMILARITY`, `CLASSIFICATION`,
     /// `CLUSTERING`, `QUESTION_ANSWERING`, `FACT_VERIFICATION`, or `CODE_RETRIEVAL_QUERY`.
     /// Defaults to `RETRIEVAL_DOCUMENT` for `compute_source_embeddings` and `RETRIEVAL_QUERY`
     /// for `compute_query_embeddings`.
     /// </summary>
-    string? TaskType, 
+    string? TaskType,
     /// <summary>
     /// Overrides the default `https://generativelanguage.googleapis.com` base URL.
     /// </summary>
     string? ApiBase
-) {
-}
+) { }
 
-class FfiConverterTypeGeminiEmbeddingConfig: FfiConverterRustBuffer<GeminiEmbeddingConfig> {
-    public static FfiConverterTypeGeminiEmbeddingConfig INSTANCE = new FfiConverterTypeGeminiEmbeddingConfig();
+class FfiConverterTypeGeminiEmbeddingConfig : FfiConverterRustBuffer<GeminiEmbeddingConfig>
+{
+    public static FfiConverterTypeGeminiEmbeddingConfig INSTANCE =
+        new FfiConverterTypeGeminiEmbeddingConfig();
 
-    public override GeminiEmbeddingConfig Read(BigEndianStream stream) {
+    public override GeminiEmbeddingConfig Read(BigEndianStream stream)
+    {
         return new GeminiEmbeddingConfig(
             ApiKey: FfiConverterString.INSTANCE.Read(stream),
             Model: FfiConverterString.INSTANCE.Read(stream),
@@ -7578,7 +8919,8 @@ class FfiConverterTypeGeminiEmbeddingConfig: FfiConverterRustBuffer<GeminiEmbedd
         );
     }
 
-    public override int AllocationSize(GeminiEmbeddingConfig value) {
+    public override int AllocationSize(GeminiEmbeddingConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterString.INSTANCE.AllocationSize(value.Model)
@@ -7587,16 +8929,15 @@ class FfiConverterTypeGeminiEmbeddingConfig: FfiConverterRustBuffer<GeminiEmbedd
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiBase);
     }
 
-    public override void Write(GeminiEmbeddingConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterString.INSTANCE.Write(value.Model, stream);
-            FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.TaskType, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+    public override void Write(GeminiEmbeddingConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterString.INSTANCE.Write(value.Model, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.TaskType, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::hybrid_search`].
@@ -7643,63 +8984,65 @@ class FfiConverterTypeGeminiEmbeddingConfig: FfiConverterRustBuffer<GeminiEmbedd
 /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
 /// base table only.
 /// </param>
-internal record HybridQueryOptions (
+internal record HybridQueryOptions(
     /// <summary>
     /// Reranker combining the vector and full-text results. Defaults to
     /// [`crate::Reranker::rrf`] with `k = 60` when absent.
     /// </summary>
-    Reranker? Reranker, 
+    Reranker? Reranker,
     /// <summary>
     /// How each sub-query's scores are normalized before reranking. Defaults to
     /// [`NormalizeMethod::Score`].
     /// </summary>
-    NormalizeMethod? Normalize, 
+    NormalizeMethod? Normalize,
     /// <summary>
     /// Columns the full-text sub-query searches. When absent, every column with an FTS index is
     /// searched.
     /// </summary>
-    string[]? FtsColumns, 
+    string[]? FtsColumns,
     /// <summary>
     /// SQL filter applied to both sub-queries.
     /// </summary>
-    string? Filter, 
+    string? Filter,
     /// <summary>
     /// Columns to project. When absent, every column is returned. A
     /// [`crate::Reranker::cohere`] reranker's text column must be included.
     /// </summary>
-    string[]? SelectColumns, 
+    string[]? SelectColumns,
     /// <summary>
     /// Maximum number of rows each sub-query fetches and the reranked result keeps. Defaults to
     /// LanceDB's own default (10) when absent.
     /// </summary>
-    uint? Limit, 
+    uint? Limit,
     /// <summary>
     /// The vector column to search. Required when a table has more than one vector column;
     /// otherwise LanceDB infers it.
     /// </summary>
-    string? Column, 
+    string? Column,
     /// <summary>
     /// Number of IVF partitions to probe. Higher values trade latency for recall.
     /// </summary>
-    uint? Nprobes, 
+    uint? Nprobes,
     /// <summary>
     /// Over-fetch this many times `limit` vector candidates before final ranking.
     /// </summary>
-    uint? RefineFactor, 
+    uint? RefineFactor,
     /// <summary>
     /// Distance metric for the vector sub-query. Defaults to the metric the index was built
     /// with, or L2 for an unindexed search.
     /// </summary>
-    DistanceType? DistanceType, 
+    DistanceType? DistanceType,
     /// <summary>
     /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
     /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
     /// base table only.
     /// </summary>
     bool? UseRte
-) : IDisposable {
-    public void Dispose() {
-    FFIObjectUtil.DisposeAll(
+) : IDisposable
+{
+    public void Dispose()
+    {
+        FFIObjectUtil.DisposeAll(
             this.Reranker,
             this.Normalize,
             this.FtsColumns,
@@ -7710,14 +9053,18 @@ internal record HybridQueryOptions (
             this.Nprobes,
             this.RefineFactor,
             this.DistanceType,
-            this.UseRte);
+            this.UseRte
+        );
     }
 }
 
-class FfiConverterTypeHybridQueryOptions: FfiConverterRustBuffer<HybridQueryOptions> {
-    public static FfiConverterTypeHybridQueryOptions INSTANCE = new FfiConverterTypeHybridQueryOptions();
+class FfiConverterTypeHybridQueryOptions : FfiConverterRustBuffer<HybridQueryOptions>
+{
+    public static FfiConverterTypeHybridQueryOptions INSTANCE =
+        new FfiConverterTypeHybridQueryOptions();
 
-    public override HybridQueryOptions Read(BigEndianStream stream) {
+    public override HybridQueryOptions Read(BigEndianStream stream)
+    {
         return new HybridQueryOptions(
             Reranker: FfiConverterOptionalTypeReranker.INSTANCE.Read(stream),
             Normalize: FfiConverterOptionalTypeNormalizeMethod.INSTANCE.Read(stream),
@@ -7733,7 +9080,8 @@ class FfiConverterTypeHybridQueryOptions: FfiConverterRustBuffer<HybridQueryOpti
         );
     }
 
-    public override int AllocationSize(HybridQueryOptions value) {
+    public override int AllocationSize(HybridQueryOptions value)
+    {
         return 0
             + FfiConverterOptionalTypeReranker.INSTANCE.AllocationSize(value.Reranker)
             + FfiConverterOptionalTypeNormalizeMethod.INSTANCE.AllocationSize(value.Normalize)
@@ -7748,22 +9096,21 @@ class FfiConverterTypeHybridQueryOptions: FfiConverterRustBuffer<HybridQueryOpti
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseRte);
     }
 
-    public override void Write(HybridQueryOptions value, BigEndianStream stream) {
-            FfiConverterOptionalTypeReranker.INSTANCE.Write(value.Reranker, stream);
-            FfiConverterOptionalTypeNormalizeMethod.INSTANCE.Write(value.Normalize, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.FtsColumns, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Column, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Nprobes, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.RefineFactor, stream);
-            FfiConverterOptionalTypeDistanceType.INSTANCE.Write(value.DistanceType, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
+    public override void Write(HybridQueryOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalTypeReranker.INSTANCE.Write(value.Reranker, stream);
+        FfiConverterOptionalTypeNormalizeMethod.INSTANCE.Write(value.Normalize, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.FtsColumns, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Column, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Nprobes, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.RefineFactor, stream);
+        FfiConverterOptionalTypeDistanceType.INSTANCE.Write(value.DistanceType, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_ibm_watsonx`]. Calls the IBM
@@ -7791,35 +9138,37 @@ class FfiConverterTypeHybridQueryOptions: FfiConverterRustBuffer<HybridQueryOpti
 /// <param name="IamUrl">
 /// Overrides the default `https://iam.cloud.ibm.com/identity/token` IAM token endpoint.
 /// </param>
-internal record IbmWatsonxEmbeddingConfig (
-    string ApiKey, 
+internal record IbmWatsonxEmbeddingConfig(
+    string ApiKey,
     /// <summary>
     /// e.g. `"ibm/slate-125m-english-rtrvr-v2"`. See
     /// <https://cloud.ibm.com/apidocs/watsonx-ai#text-embeddings> for the full model list.
     /// </summary>
-    string ModelId, 
+    string ModelId,
     /// <summary>
     /// Output vector dimension for `model_id` (768 for the `slate` models). watsonx.ai has no
     /// small fixed model enum the way OpenAI/Bedrock do, so it must be supplied explicitly.
     /// </summary>
-    uint Dimension, 
-    string ProjectId, 
+    uint Dimension,
+    string ProjectId,
     /// <summary>
     /// Overrides the default `https://us-south.ml.cloud.ibm.com` watsonx.ai service URL --
     /// pick the one matching your project's region.
     /// </summary>
-    string? Url, 
+    string? Url,
     /// <summary>
     /// Overrides the default `https://iam.cloud.ibm.com/identity/token` IAM token endpoint.
     /// </summary>
     string? IamUrl
-) {
-}
+) { }
 
-class FfiConverterTypeIbmWatsonxEmbeddingConfig: FfiConverterRustBuffer<IbmWatsonxEmbeddingConfig> {
-    public static FfiConverterTypeIbmWatsonxEmbeddingConfig INSTANCE = new FfiConverterTypeIbmWatsonxEmbeddingConfig();
+class FfiConverterTypeIbmWatsonxEmbeddingConfig : FfiConverterRustBuffer<IbmWatsonxEmbeddingConfig>
+{
+    public static FfiConverterTypeIbmWatsonxEmbeddingConfig INSTANCE =
+        new FfiConverterTypeIbmWatsonxEmbeddingConfig();
 
-    public override IbmWatsonxEmbeddingConfig Read(BigEndianStream stream) {
+    public override IbmWatsonxEmbeddingConfig Read(BigEndianStream stream)
+    {
         return new IbmWatsonxEmbeddingConfig(
             ApiKey: FfiConverterString.INSTANCE.Read(stream),
             ModelId: FfiConverterString.INSTANCE.Read(stream),
@@ -7830,7 +9179,8 @@ class FfiConverterTypeIbmWatsonxEmbeddingConfig: FfiConverterRustBuffer<IbmWatso
         );
     }
 
-    public override int AllocationSize(IbmWatsonxEmbeddingConfig value) {
+    public override int AllocationSize(IbmWatsonxEmbeddingConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterString.INSTANCE.AllocationSize(value.ModelId)
@@ -7840,17 +9190,16 @@ class FfiConverterTypeIbmWatsonxEmbeddingConfig: FfiConverterRustBuffer<IbmWatso
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.IamUrl);
     }
 
-    public override void Write(IbmWatsonxEmbeddingConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterString.INSTANCE.Write(value.ModelId, stream);
-            FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
-            FfiConverterString.INSTANCE.Write(value.ProjectId, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Url, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.IamUrl, stream);
+    public override void Write(IbmWatsonxEmbeddingConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterString.INSTANCE.Write(value.ModelId, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.Dimension, stream);
+        FfiConverterString.INSTANCE.Write(value.ProjectId, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Url, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.IamUrl, stream);
     }
 }
-
-
 
 /// <summary>
 /// Summary of one index, as returned by [`crate::Table::list_indices`].
@@ -7858,20 +9207,21 @@ class FfiConverterTypeIbmWatsonxEmbeddingConfig: FfiConverterRustBuffer<IbmWatso
 /// <param name="IndexType">
 /// The index kind, formatted as LanceDB reports it (e.g. `"IVF_PQ"`).
 /// </param>
-internal record IndexInfo (
-    string Name, 
-    string[] Columns, 
+internal record IndexInfo(
+    string Name,
+    string[] Columns,
     /// <summary>
     /// The index kind, formatted as LanceDB reports it (e.g. `"IVF_PQ"`).
     /// </summary>
     string IndexType
-) {
-}
+) { }
 
-class FfiConverterTypeIndexInfo: FfiConverterRustBuffer<IndexInfo> {
+class FfiConverterTypeIndexInfo : FfiConverterRustBuffer<IndexInfo>
+{
     public static FfiConverterTypeIndexInfo INSTANCE = new FfiConverterTypeIndexInfo();
 
-    public override IndexInfo Read(BigEndianStream stream) {
+    public override IndexInfo Read(BigEndianStream stream)
+    {
         return new IndexInfo(
             Name: FfiConverterString.INSTANCE.Read(stream),
             Columns: FfiConverterSequenceString.INSTANCE.Read(stream),
@@ -7879,21 +9229,21 @@ class FfiConverterTypeIndexInfo: FfiConverterRustBuffer<IndexInfo> {
         );
     }
 
-    public override int AllocationSize(IndexInfo value) {
+    public override int AllocationSize(IndexInfo value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.Name)
             + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Columns)
             + FfiConverterString.INSTANCE.AllocationSize(value.IndexType);
     }
 
-    public override void Write(IndexInfo value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.Name, stream);
-            FfiConverterSequenceString.INSTANCE.Write(value.Columns, stream);
-            FfiConverterString.INSTANCE.Write(value.IndexType, stream);
+    public override void Write(IndexInfo value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.Name, stream);
+        FfiConverterSequenceString.INSTANCE.Write(value.Columns, stream);
+        FfiConverterString.INSTANCE.Write(value.IndexType, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::merge_insert`].
@@ -7937,59 +9287,61 @@ class FfiConverterTypeIndexInfo: FfiConverterRustBuffer<IndexInfo> {
 /// <param name="TimeoutMillis">
 /// Overall timeout for the operation, including retries, in milliseconds.
 /// </param>
-internal record MergeInsertOptions (
+internal record MergeInsertOptions(
     /// <summary>
     /// Join columns matching source rows to target rows. On a table with an RTE write spec
     /// this must equal the table's unenforced primary key, or be empty to default to it.
     /// </summary>
-    string[] On, 
+    string[] On,
     /// <summary>
     /// Replace matched target rows with the source row.
     /// </summary>
-    bool WhenMatchedUpdateAll, 
+    bool WhenMatchedUpdateAll,
     /// <summary>
     /// Only update matched rows satisfying this SQL condition (prefix columns with `target.`
     /// / `source.`, e.g. comparing `target.updated_at` with `source.updated_at`). Not supported on the
     /// MemWAL write path.
     /// </summary>
-    string? WhenMatchedUpdateAllFilter, 
+    string? WhenMatchedUpdateAllFilter,
     /// <summary>
     /// Insert source rows with no matching target row.
     /// </summary>
-    bool WhenNotMatchedInsertAll, 
+    bool WhenNotMatchedInsertAll,
     /// <summary>
     /// Delete target rows with no matching source row. Not supported on the MemWAL write path.
     /// </summary>
-    bool WhenNotMatchedBySourceDelete, 
+    bool WhenNotMatchedBySourceDelete,
     /// <summary>
     /// Restricts `when_not_matched_by_source_delete` to target rows matching this SQL filter.
     /// </summary>
-    string? WhenNotMatchedBySourceDeleteFilter, 
+    string? WhenNotMatchedBySourceDeleteFilter,
     /// <summary>
     /// Use a scalar index on the join columns when one exists (LanceDB's default: `true`).
     /// </summary>
-    bool? UseIndex, 
+    bool? UseIndex,
     /// <summary>
     /// MemWAL routing. Unset routes through the MemWAL when the table has an RTE write spec;
     /// `true` requires one (and errors without it); `false` forces the standard write path.
     /// </summary>
-    bool? UseRte, 
+    bool? UseRte,
     /// <summary>
     /// On the MemWAL path every row of one call must route to the same shard. `true` (the
     /// default) checks every row; `false` only checks the first, for pre-sharded input.
     /// </summary>
-    bool? ValidateSingleShard, 
+    bool? ValidateSingleShard,
     /// <summary>
     /// Overall timeout for the operation, including retries, in milliseconds.
     /// </summary>
     ulong? TimeoutMillis
-) {
-}
+) { }
 
-class FfiConverterTypeMergeInsertOptions: FfiConverterRustBuffer<MergeInsertOptions> {
-    public static FfiConverterTypeMergeInsertOptions INSTANCE = new FfiConverterTypeMergeInsertOptions();
+class FfiConverterTypeMergeInsertOptions : FfiConverterRustBuffer<MergeInsertOptions>
+{
+    public static FfiConverterTypeMergeInsertOptions INSTANCE =
+        new FfiConverterTypeMergeInsertOptions();
 
-    public override MergeInsertOptions Read(BigEndianStream stream) {
+    public override MergeInsertOptions Read(BigEndianStream stream)
+    {
         return new MergeInsertOptions(
             On: FfiConverterSequenceString.INSTANCE.Read(stream),
             WhenMatchedUpdateAll: FfiConverterBoolean.INSTANCE.Read(stream),
@@ -8004,35 +9356,37 @@ class FfiConverterTypeMergeInsertOptions: FfiConverterRustBuffer<MergeInsertOpti
         );
     }
 
-    public override int AllocationSize(MergeInsertOptions value) {
+    public override int AllocationSize(MergeInsertOptions value)
+    {
         return 0
             + FfiConverterSequenceString.INSTANCE.AllocationSize(value.On)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.WhenMatchedUpdateAll)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.WhenMatchedUpdateAllFilter)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.WhenNotMatchedInsertAll)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.WhenNotMatchedBySourceDelete)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.WhenNotMatchedBySourceDeleteFilter)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(
+                value.WhenNotMatchedBySourceDeleteFilter
+            )
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseIndex)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseRte)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.ValidateSingleShard)
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.TimeoutMillis);
     }
 
-    public override void Write(MergeInsertOptions value, BigEndianStream stream) {
-            FfiConverterSequenceString.INSTANCE.Write(value.On, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.WhenMatchedUpdateAll, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.WhenMatchedUpdateAllFilter, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.WhenNotMatchedInsertAll, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.WhenNotMatchedBySourceDelete, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.WhenNotMatchedBySourceDeleteFilter, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseIndex, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.ValidateSingleShard, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.TimeoutMillis, stream);
+    public override void Write(MergeInsertOptions value, BigEndianStream stream)
+    {
+        FfiConverterSequenceString.INSTANCE.Write(value.On, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.WhenMatchedUpdateAll, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.WhenMatchedUpdateAllFilter, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.WhenNotMatchedInsertAll, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.WhenNotMatchedBySourceDelete, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.WhenNotMatchedBySourceDeleteFilter, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseIndex, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.ValidateSingleShard, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.TimeoutMillis, stream);
     }
 }
-
-
 
 /// <summary>
 /// Metadata returned by [`crate::Table::merge_insert`].
@@ -8049,29 +9403,30 @@ class FfiConverterTypeMergeInsertOptions: FfiConverterRustBuffer<MergeInsertOpti
 /// <param name="NumRows">
 /// Total rows written.
 /// </param>
-internal record MergeResult (
+internal record MergeResult(
     /// <summary>
     /// The commit version, or `0` if unknown (and always on the MemWAL path).
     /// </summary>
-    ulong Version, 
-    ulong NumInsertedRows, 
-    ulong NumUpdatedRows, 
-    ulong NumDeletedRows, 
+    ulong Version,
+    ulong NumInsertedRows,
+    ulong NumUpdatedRows,
+    ulong NumDeletedRows,
     /// <summary>
     /// Attempts made, including retries after commit conflicts.
     /// </summary>
-    uint NumAttempts, 
+    uint NumAttempts,
     /// <summary>
     /// Total rows written.
     /// </summary>
     ulong NumRows
-) {
-}
+) { }
 
-class FfiConverterTypeMergeResult: FfiConverterRustBuffer<MergeResult> {
+class FfiConverterTypeMergeResult : FfiConverterRustBuffer<MergeResult>
+{
     public static FfiConverterTypeMergeResult INSTANCE = new FfiConverterTypeMergeResult();
 
-    public override MergeResult Read(BigEndianStream stream) {
+    public override MergeResult Read(BigEndianStream stream)
+    {
         return new MergeResult(
             Version: FfiConverterUInt64.INSTANCE.Read(stream),
             NumInsertedRows: FfiConverterUInt64.INSTANCE.Read(stream),
@@ -8082,7 +9437,8 @@ class FfiConverterTypeMergeResult: FfiConverterRustBuffer<MergeResult> {
         );
     }
 
-    public override int AllocationSize(MergeResult value) {
+    public override int AllocationSize(MergeResult value)
+    {
         return 0
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.NumInsertedRows)
@@ -8092,17 +9448,16 @@ class FfiConverterTypeMergeResult: FfiConverterRustBuffer<MergeResult> {
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.NumRows);
     }
 
-    public override void Write(MergeResult value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.NumInsertedRows, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.NumUpdatedRows, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.NumDeletedRows, stream);
-            FfiConverterUInt32.INSTANCE.Write(value.NumAttempts, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.NumRows, stream);
+    public override void Write(MergeResult value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.NumInsertedRows, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.NumUpdatedRows, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.NumDeletedRows, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.NumAttempts, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.NumRows, stream);
     }
 }
-
-
 
 /// <summary>
 /// OAuth configuration for a LanceDB Cloud/Enterprise connection. Token acquisition and
@@ -8130,41 +9485,42 @@ class FfiConverterTypeMergeResult: FfiConverterRustBuffer<MergeResult> {
 /// Seconds before token expiry to trigger a proactive refresh. Defaults to 300
 /// when absent; keep this well below the token TTL.
 /// </param>
-internal record OAuthConfig (
+internal record OAuthConfig(
     /// <summary>
     /// OIDC issuer URL or OAuth authority URL (e.g. for Azure:
     /// `https://login.microsoftonline.com/{tenant_id}/v2.0`).
     /// </summary>
-    string IssuerUrl, 
+    string IssuerUrl,
     /// <summary>
     /// Application / client ID.
     /// </summary>
-    string ClientId, 
+    string ClientId,
     /// <summary>
     /// Client secret. Required for `ClientCredentials`, optional for other flows.
     /// </summary>
-    string? ClientSecret, 
+    string? ClientSecret,
     /// <summary>
     /// OAuth scopes to request. For Azure managed identity, exactly one scope or
     /// resource is required, e.g. `["api://{app_id}/.default"]`.
     /// </summary>
-    string[] Scopes, 
+    string[] Scopes,
     /// <summary>
     /// Authentication flow to use.
     /// </summary>
-    OAuthFlow Flow, 
+    OAuthFlow Flow,
     /// <summary>
     /// Seconds before token expiry to trigger a proactive refresh. Defaults to 300
     /// when absent; keep this well below the token TTL.
     /// </summary>
     ulong? RefreshBufferSecs
-) {
-}
+) { }
 
-class FfiConverterTypeOAuthConfig: FfiConverterRustBuffer<OAuthConfig> {
+class FfiConverterTypeOAuthConfig : FfiConverterRustBuffer<OAuthConfig>
+{
     public static FfiConverterTypeOAuthConfig INSTANCE = new FfiConverterTypeOAuthConfig();
 
-    public override OAuthConfig Read(BigEndianStream stream) {
+    public override OAuthConfig Read(BigEndianStream stream)
+    {
         return new OAuthConfig(
             IssuerUrl: FfiConverterString.INSTANCE.Read(stream),
             ClientId: FfiConverterString.INSTANCE.Read(stream),
@@ -8175,7 +9531,8 @@ class FfiConverterTypeOAuthConfig: FfiConverterRustBuffer<OAuthConfig> {
         );
     }
 
-    public override int AllocationSize(OAuthConfig value) {
+    public override int AllocationSize(OAuthConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.IssuerUrl)
             + FfiConverterString.INSTANCE.AllocationSize(value.ClientId)
@@ -8185,17 +9542,16 @@ class FfiConverterTypeOAuthConfig: FfiConverterRustBuffer<OAuthConfig> {
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.RefreshBufferSecs);
     }
 
-    public override void Write(OAuthConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.IssuerUrl, stream);
-            FfiConverterString.INSTANCE.Write(value.ClientId, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ClientSecret, stream);
-            FfiConverterSequenceString.INSTANCE.Write(value.Scopes, stream);
-            FfiConverterTypeOAuthFlow.INSTANCE.Write(value.Flow, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.RefreshBufferSecs, stream);
+    public override void Write(OAuthConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.IssuerUrl, stream);
+        FfiConverterString.INSTANCE.Write(value.ClientId, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ClientSecret, stream);
+        FfiConverterSequenceString.INSTANCE.Write(value.Scopes, stream);
+        FfiConverterTypeOAuthFlow.INSTANCE.Write(value.Flow, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.RefreshBufferSecs, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_openai`]. See
@@ -8205,22 +9561,24 @@ class FfiConverterTypeOAuthConfig: FfiConverterRustBuffer<OAuthConfig> {
 /// Overrides the default `https://api.openai.com/v1` base URL, e.g. for Azure OpenAI or a
 /// proxy.
 /// </param>
-internal record OpenAiEmbeddingConfig (
-    string ApiKey, 
-    OpenAiEmbeddingModel Model, 
+internal record OpenAiEmbeddingConfig(
+    string ApiKey,
+    OpenAiEmbeddingModel Model,
     /// <summary>
     /// Overrides the default `https://api.openai.com/v1` base URL, e.g. for Azure OpenAI or a
     /// proxy.
     /// </summary>
-    string? ApiBase, 
+    string? ApiBase,
     string? OrgId
-) {
-}
+) { }
 
-class FfiConverterTypeOpenAiEmbeddingConfig: FfiConverterRustBuffer<OpenAiEmbeddingConfig> {
-    public static FfiConverterTypeOpenAiEmbeddingConfig INSTANCE = new FfiConverterTypeOpenAiEmbeddingConfig();
+class FfiConverterTypeOpenAiEmbeddingConfig : FfiConverterRustBuffer<OpenAiEmbeddingConfig>
+{
+    public static FfiConverterTypeOpenAiEmbeddingConfig INSTANCE =
+        new FfiConverterTypeOpenAiEmbeddingConfig();
 
-    public override OpenAiEmbeddingConfig Read(BigEndianStream stream) {
+    public override OpenAiEmbeddingConfig Read(BigEndianStream stream)
+    {
         return new OpenAiEmbeddingConfig(
             ApiKey: FfiConverterString.INSTANCE.Read(stream),
             Model: FfiConverterTypeOpenAiEmbeddingModel.INSTANCE.Read(stream),
@@ -8229,7 +9587,8 @@ class FfiConverterTypeOpenAiEmbeddingConfig: FfiConverterRustBuffer<OpenAiEmbedd
         );
     }
 
-    public override int AllocationSize(OpenAiEmbeddingConfig value) {
+    public override int AllocationSize(OpenAiEmbeddingConfig value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ApiKey)
             + FfiConverterTypeOpenAiEmbeddingModel.INSTANCE.AllocationSize(value.Model)
@@ -8237,15 +9596,14 @@ class FfiConverterTypeOpenAiEmbeddingConfig: FfiConverterRustBuffer<OpenAiEmbedd
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.OrgId);
     }
 
-    public override void Write(OpenAiEmbeddingConfig value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
-            FfiConverterTypeOpenAiEmbeddingModel.INSTANCE.Write(value.Model, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.OrgId, stream);
+    public override void Write(OpenAiEmbeddingConfig value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterTypeOpenAiEmbeddingModel.INSTANCE.Write(value.Model, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiBase, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.OrgId, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Connection::open_table_with_options`].
@@ -8254,35 +9612,36 @@ class FfiConverterTypeOpenAiEmbeddingConfig: FfiConverterRustBuffer<OpenAiEmbedd
 /// Number of index pages to cache in memory. Larger values trade memory
 /// for lower-latency vector search.
 /// </param>
-internal record OpenTableOptions (
+internal record OpenTableOptions(
     /// <summary>
     /// Number of index pages to cache in memory. Larger values trade memory
     /// for lower-latency vector search.
     /// </summary>
     uint? IndexCacheSize
-) {
-}
+) { }
 
-class FfiConverterTypeOpenTableOptions: FfiConverterRustBuffer<OpenTableOptions> {
-    public static FfiConverterTypeOpenTableOptions INSTANCE = new FfiConverterTypeOpenTableOptions();
+class FfiConverterTypeOpenTableOptions : FfiConverterRustBuffer<OpenTableOptions>
+{
+    public static FfiConverterTypeOpenTableOptions INSTANCE =
+        new FfiConverterTypeOpenTableOptions();
 
-    public override OpenTableOptions Read(BigEndianStream stream) {
+    public override OpenTableOptions Read(BigEndianStream stream)
+    {
         return new OpenTableOptions(
             IndexCacheSize: FfiConverterOptionalUInt32.INSTANCE.Read(stream)
         );
     }
 
-    public override int AllocationSize(OpenTableOptions value) {
-        return 0
-            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.IndexCacheSize);
+    public override int AllocationSize(OpenTableOptions value)
+    {
+        return 0 + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.IndexCacheSize);
     }
 
-    public override void Write(OpenTableOptions value, BigEndianStream stream) {
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.IndexCacheSize, stream);
+    public override void Write(OpenTableOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.IndexCacheSize, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::query_with_options`].
@@ -8301,32 +9660,33 @@ class FfiConverterTypeOpenTableOptions: FfiConverterRustBuffer<OpenTableOptions>
 /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
 /// base table only.
 /// </param>
-internal record QueryOptions (
+internal record QueryOptions(
     /// <summary>
     /// SQL filter restricting which rows are returned.
     /// </summary>
-    string? Filter, 
+    string? Filter,
     /// <summary>
     /// Columns to project. When absent, every column is returned.
     /// </summary>
-    string[]? SelectColumns, 
+    string[]? SelectColumns,
     /// <summary>
     /// Maximum number of rows to return.
     /// </summary>
-    uint? Limit, 
+    uint? Limit,
     /// <summary>
     /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
     /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
     /// base table only.
     /// </summary>
     bool? UseRte
-) {
-}
+) { }
 
-class FfiConverterTypeQueryOptions: FfiConverterRustBuffer<QueryOptions> {
+class FfiConverterTypeQueryOptions : FfiConverterRustBuffer<QueryOptions>
+{
     public static FfiConverterTypeQueryOptions INSTANCE = new FfiConverterTypeQueryOptions();
 
-    public override QueryOptions Read(BigEndianStream stream) {
+    public override QueryOptions Read(BigEndianStream stream)
+    {
         return new QueryOptions(
             Filter: FfiConverterOptionalString.INSTANCE.Read(stream),
             SelectColumns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
@@ -8335,7 +9695,8 @@ class FfiConverterTypeQueryOptions: FfiConverterRustBuffer<QueryOptions> {
         );
     }
 
-    public override int AllocationSize(QueryOptions value) {
+    public override int AllocationSize(QueryOptions value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter)
             + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.SelectColumns)
@@ -8343,15 +9704,14 @@ class FfiConverterTypeQueryOptions: FfiConverterRustBuffer<QueryOptions> {
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseRte);
     }
 
-    public override void Write(QueryOptions value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
+    public override void Write(QueryOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
     }
 }
-
-
 
 /// <summary>
 /// One candidate row passed to [`CustomReranker::rerank`].
@@ -8368,29 +9728,30 @@ class FfiConverterTypeQueryOptions: FfiConverterRustBuffer<QueryOptions> {
 /// The row's BM25 score, normalized to `[0, 1]` across the full-text results (`1` is the
 /// best match), or absent if the row only matched the vector sub-query.
 /// </param>
-internal record RerankCandidate (
+internal record RerankCandidate(
     /// <summary>
     /// The row as a JSON object (the same encoding [`crate::Table::query`] returns), without
     /// LanceDB's internal `_rowid`/`_distance`/`_score` columns.
     /// </summary>
-    string RowJson, 
+    string RowJson,
     /// <summary>
     /// The row's vector distance, normalized to `[0, 1]` across the vector results (`0` is the
     /// nearest), or absent if the row only matched the full-text sub-query.
     /// </summary>
-    float? VectorDistance, 
+    float? VectorDistance,
     /// <summary>
     /// The row's BM25 score, normalized to `[0, 1]` across the full-text results (`1` is the
     /// best match), or absent if the row only matched the vector sub-query.
     /// </summary>
     float? FtsScore
-) {
-}
+) { }
 
-class FfiConverterTypeRerankCandidate: FfiConverterRustBuffer<RerankCandidate> {
+class FfiConverterTypeRerankCandidate : FfiConverterRustBuffer<RerankCandidate>
+{
     public static FfiConverterTypeRerankCandidate INSTANCE = new FfiConverterTypeRerankCandidate();
 
-    public override RerankCandidate Read(BigEndianStream stream) {
+    public override RerankCandidate Read(BigEndianStream stream)
+    {
         return new RerankCandidate(
             RowJson: FfiConverterString.INSTANCE.Read(stream),
             VectorDistance: FfiConverterOptionalFloat.INSTANCE.Read(stream),
@@ -8398,21 +9759,21 @@ class FfiConverterTypeRerankCandidate: FfiConverterRustBuffer<RerankCandidate> {
         );
     }
 
-    public override int AllocationSize(RerankCandidate value) {
+    public override int AllocationSize(RerankCandidate value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.RowJson)
             + FfiConverterOptionalFloat.INSTANCE.AllocationSize(value.VectorDistance)
             + FfiConverterOptionalFloat.INSTANCE.AllocationSize(value.FtsScore);
     }
 
-    public override void Write(RerankCandidate value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.RowJson, stream);
-            FfiConverterOptionalFloat.INSTANCE.Write(value.VectorDistance, stream);
-            FfiConverterOptionalFloat.INSTANCE.Write(value.FtsScore, stream);
+    public override void Write(RerankCandidate value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.RowJson, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.VectorDistance, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.FtsScore, stream);
     }
 }
-
-
 
 /// <summary>
 /// Retry settings for a LanceDB Cloud/Enterprise connection's HTTP client.
@@ -8435,38 +9796,39 @@ class FfiConverterTypeRerankCandidate: FfiConverterRustBuffer<RerankCandidate> {
 /// <param name="Statuses">
 /// HTTP status codes that trigger a retry.
 /// </param>
-internal record RetryConfig (
+internal record RetryConfig(
     /// <summary>
     /// Number of times to retry a failed request.
     /// </summary>
-    byte? Retries, 
+    byte? Retries,
     /// <summary>
     /// Number of times to retry a request that failed to connect.
     /// </summary>
-    byte? ConnectRetries, 
+    byte? ConnectRetries,
     /// <summary>
     /// Number of times to retry a request that failed to read.
     /// </summary>
-    byte? ReadRetries, 
+    byte? ReadRetries,
     /// <summary>
     /// Exponential backoff factor applied between retries.
     /// </summary>
-    float? BackoffFactor, 
+    float? BackoffFactor,
     /// <summary>
     /// Random jitter factor (seconds) added to the backoff between retries.
     /// </summary>
-    float? BackoffJitter, 
+    float? BackoffJitter,
     /// <summary>
     /// HTTP status codes that trigger a retry.
     /// </summary>
     ushort[]? Statuses
-) {
-}
+) { }
 
-class FfiConverterTypeRetryConfig: FfiConverterRustBuffer<RetryConfig> {
+class FfiConverterTypeRetryConfig : FfiConverterRustBuffer<RetryConfig>
+{
     public static FfiConverterTypeRetryConfig INSTANCE = new FfiConverterTypeRetryConfig();
 
-    public override RetryConfig Read(BigEndianStream stream) {
+    public override RetryConfig Read(BigEndianStream stream)
+    {
         return new RetryConfig(
             Retries: FfiConverterOptionalUInt8.INSTANCE.Read(stream),
             ConnectRetries: FfiConverterOptionalUInt8.INSTANCE.Read(stream),
@@ -8477,7 +9839,8 @@ class FfiConverterTypeRetryConfig: FfiConverterRustBuffer<RetryConfig> {
         );
     }
 
-    public override int AllocationSize(RetryConfig value) {
+    public override int AllocationSize(RetryConfig value)
+    {
         return 0
             + FfiConverterOptionalUInt8.INSTANCE.AllocationSize(value.Retries)
             + FfiConverterOptionalUInt8.INSTANCE.AllocationSize(value.ConnectRetries)
@@ -8487,17 +9850,16 @@ class FfiConverterTypeRetryConfig: FfiConverterRustBuffer<RetryConfig> {
             + FfiConverterOptionalSequenceUInt16.INSTANCE.AllocationSize(value.Statuses);
     }
 
-    public override void Write(RetryConfig value, BigEndianStream stream) {
-            FfiConverterOptionalUInt8.INSTANCE.Write(value.Retries, stream);
-            FfiConverterOptionalUInt8.INSTANCE.Write(value.ConnectRetries, stream);
-            FfiConverterOptionalUInt8.INSTANCE.Write(value.ReadRetries, stream);
-            FfiConverterOptionalFloat.INSTANCE.Write(value.BackoffFactor, stream);
-            FfiConverterOptionalFloat.INSTANCE.Write(value.BackoffJitter, stream);
-            FfiConverterOptionalSequenceUInt16.INSTANCE.Write(value.Statuses, stream);
+    public override void Write(RetryConfig value, BigEndianStream stream)
+    {
+        FfiConverterOptionalUInt8.INSTANCE.Write(value.Retries, stream);
+        FfiConverterOptionalUInt8.INSTANCE.Write(value.ConnectRetries, stream);
+        FfiConverterOptionalUInt8.INSTANCE.Write(value.ReadRetries, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.BackoffFactor, stream);
+        FfiConverterOptionalFloat.INSTANCE.Write(value.BackoffJitter, stream);
+        FfiConverterOptionalSequenceUInt16.INSTANCE.Write(value.Statuses, stream);
     }
 }
-
-
 
 /// <summary>
 /// One in-memory memtable of a bucket. See [`RteStats`].
@@ -8506,23 +9868,25 @@ class FfiConverterTypeRetryConfig: FfiConverterRustBuffer<RetryConfig> {
 /// Indexes this memtable carries. A missing name explains a brute-force fresh-tier search
 /// on that column.
 /// </param>
-internal record RteMemtableStats (
-    ulong Generation, 
-    ulong Rows, 
-    ulong Bytes, 
-    ulong Batches, 
+internal record RteMemtableStats(
+    ulong Generation,
+    ulong Rows,
+    ulong Bytes,
+    ulong Batches,
     /// <summary>
     /// Indexes this memtable carries. A missing name explains a brute-force fresh-tier search
     /// on that column.
     /// </summary>
     string[] Indexes
-) {
-}
+) { }
 
-class FfiConverterTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats> {
-    public static FfiConverterTypeRteMemtableStats INSTANCE = new FfiConverterTypeRteMemtableStats();
+class FfiConverterTypeRteMemtableStats : FfiConverterRustBuffer<RteMemtableStats>
+{
+    public static FfiConverterTypeRteMemtableStats INSTANCE =
+        new FfiConverterTypeRteMemtableStats();
 
-    public override RteMemtableStats Read(BigEndianStream stream) {
+    public override RteMemtableStats Read(BigEndianStream stream)
+    {
         return new RteMemtableStats(
             Generation: FfiConverterUInt64.INSTANCE.Read(stream),
             Rows: FfiConverterUInt64.INSTANCE.Read(stream),
@@ -8532,7 +9896,8 @@ class FfiConverterTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats>
         );
     }
 
-    public override int AllocationSize(RteMemtableStats value) {
+    public override int AllocationSize(RteMemtableStats value)
+    {
         return 0
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Generation)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Rows)
@@ -8541,16 +9906,15 @@ class FfiConverterTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats>
             + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Indexes);
     }
 
-    public override void Write(RteMemtableStats value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.Generation, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Rows, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Bytes, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Batches, stream);
-            FfiConverterSequenceString.INSTANCE.Write(value.Indexes, stream);
+    public override void Write(RteMemtableStats value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.Generation, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Rows, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Bytes, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Batches, stream);
+        FfiConverterSequenceString.INSTANCE.Write(value.Indexes, stream);
     }
 }
-
-
 
 /// <summary>
 /// One flushed L0 generation of a bucket. See [`RteStats`].
@@ -8558,20 +9922,21 @@ class FfiConverterTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats>
 /// <param name="Rows">
 /// Only present when `include_sstable_rows` was requested.
 /// </param>
-internal record RteSsTableStats (
-    ulong Generation, 
-    ulong Bytes, 
+internal record RteSsTableStats(
+    ulong Generation,
+    ulong Bytes,
     /// <summary>
     /// Only present when `include_sstable_rows` was requested.
     /// </summary>
     ulong? Rows
-) {
-}
+) { }
 
-class FfiConverterTypeRteSsTableStats: FfiConverterRustBuffer<RteSsTableStats> {
+class FfiConverterTypeRteSsTableStats : FfiConverterRustBuffer<RteSsTableStats>
+{
     public static FfiConverterTypeRteSsTableStats INSTANCE = new FfiConverterTypeRteSsTableStats();
 
-    public override RteSsTableStats Read(BigEndianStream stream) {
+    public override RteSsTableStats Read(BigEndianStream stream)
+    {
         return new RteSsTableStats(
             Generation: FfiConverterUInt64.INSTANCE.Read(stream),
             Bytes: FfiConverterUInt64.INSTANCE.Read(stream),
@@ -8579,50 +9944,49 @@ class FfiConverterTypeRteSsTableStats: FfiConverterRustBuffer<RteSsTableStats> {
         );
     }
 
-    public override int AllocationSize(RteSsTableStats value) {
+    public override int AllocationSize(RteSsTableStats value)
+    {
         return 0
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Generation)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Bytes)
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.Rows);
     }
 
-    public override void Write(RteSsTableStats value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.Generation, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Bytes, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.Rows, stream);
+    public override void Write(RteSsTableStats value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.Generation, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Bytes, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.Rows, stream);
     }
 }
-
-
 
 /// <summary>
 /// Live per-bucket LSM state, as returned by [`crate::Table::get_rte_stats`].
 /// </summary>
-internal record RteStats (
-    RteTableShardStats[] TableShards
-) {
-}
+internal record RteStats(RteTableShardStats[] TableShards) { }
 
-class FfiConverterTypeRteStats: FfiConverterRustBuffer<RteStats> {
+class FfiConverterTypeRteStats : FfiConverterRustBuffer<RteStats>
+{
     public static FfiConverterTypeRteStats INSTANCE = new FfiConverterTypeRteStats();
 
-    public override RteStats Read(BigEndianStream stream) {
+    public override RteStats Read(BigEndianStream stream)
+    {
         return new RteStats(
             TableShards: FfiConverterSequenceTypeRteTableShardStats.INSTANCE.Read(stream)
         );
     }
 
-    public override int AllocationSize(RteStats value) {
+    public override int AllocationSize(RteStats value)
+    {
         return 0
             + FfiConverterSequenceTypeRteTableShardStats.INSTANCE.AllocationSize(value.TableShards);
     }
 
-    public override void Write(RteStats value, BigEndianStream stream) {
-            FfiConverterSequenceTypeRteTableShardStats.INSTANCE.Write(value.TableShards, stream);
+    public override void Write(RteStats value, BigEndianStream stream)
+    {
+        FfiConverterSequenceTypeRteTableShardStats.INSTANCE.Write(value.TableShards, stream);
     }
 }
-
-
 
 /// <summary>
 /// Live state of one LSM bucket (shard). See [`RteStats`].
@@ -8639,36 +10003,38 @@ class FfiConverterTypeRteStats: FfiConverterRustBuffer<RteStats> {
 /// <param name="Memtables">
 /// Oldest first, active last. Absent for a `Sealed` bucket.
 /// </param>
-internal record RteTableShardStats (
-    string ShardId, 
+internal record RteTableShardStats(
+    string ShardId,
     /// <summary>
     /// `Active` or `Sealed` (a drop-table two-phase commit is in flight).
     /// </summary>
-    string Status, 
-    ulong WriterEpoch, 
-    ulong ManifestVersion, 
-    ulong CurrentGeneration, 
-    ulong ReplayAfterWalEntryPosition, 
-    ulong WalEntryPositionLastSeen, 
+    string Status,
+    ulong WriterEpoch,
+    ulong ManifestVersion,
+    ulong CurrentGeneration,
+    ulong ReplayAfterWalEntryPosition,
+    ulong WalEntryPositionLastSeen,
     /// <summary>
     /// Flushed L0 generations not yet compacted into the base table.
     /// </summary>
-    RteSsTableStats[] Sstables, 
+    RteSsTableStats[] Sstables,
     /// <summary>
     /// Whether some compaction pass currently owns this bucket.
     /// </summary>
-    bool Compacting, 
+    bool Compacting,
     /// <summary>
     /// Oldest first, active last. Absent for a `Sealed` bucket.
     /// </summary>
     RteMemtableStats[]? Memtables
-) {
-}
+) { }
 
-class FfiConverterTypeRteTableShardStats: FfiConverterRustBuffer<RteTableShardStats> {
-    public static FfiConverterTypeRteTableShardStats INSTANCE = new FfiConverterTypeRteTableShardStats();
+class FfiConverterTypeRteTableShardStats : FfiConverterRustBuffer<RteTableShardStats>
+{
+    public static FfiConverterTypeRteTableShardStats INSTANCE =
+        new FfiConverterTypeRteTableShardStats();
 
-    public override RteTableShardStats Read(BigEndianStream stream) {
+    public override RteTableShardStats Read(BigEndianStream stream)
+    {
         return new RteTableShardStats(
             ShardId: FfiConverterString.INSTANCE.Read(stream),
             Status: FfiConverterString.INSTANCE.Read(stream),
@@ -8683,7 +10049,8 @@ class FfiConverterTypeRteTableShardStats: FfiConverterRustBuffer<RteTableShardSt
         );
     }
 
-    public override int AllocationSize(RteTableShardStats value) {
+    public override int AllocationSize(RteTableShardStats value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.ShardId)
             + FfiConverterString.INSTANCE.AllocationSize(value.Status)
@@ -8694,35 +10061,36 @@ class FfiConverterTypeRteTableShardStats: FfiConverterRustBuffer<RteTableShardSt
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.WalEntryPositionLastSeen)
             + FfiConverterSequenceTypeRteSsTableStats.INSTANCE.AllocationSize(value.Sstables)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.Compacting)
-            + FfiConverterOptionalSequenceTypeRteMemtableStats.INSTANCE.AllocationSize(value.Memtables);
+            + FfiConverterOptionalSequenceTypeRteMemtableStats.INSTANCE.AllocationSize(
+                value.Memtables
+            );
     }
 
-    public override void Write(RteTableShardStats value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ShardId, stream);
-            FfiConverterString.INSTANCE.Write(value.Status, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.WriterEpoch, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.ManifestVersion, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.CurrentGeneration, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.ReplayAfterWalEntryPosition, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.WalEntryPositionLastSeen, stream);
-            FfiConverterSequenceTypeRteSsTableStats.INSTANCE.Write(value.Sstables, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.Compacting, stream);
-            FfiConverterOptionalSequenceTypeRteMemtableStats.INSTANCE.Write(value.Memtables, stream);
+    public override void Write(RteTableShardStats value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.ShardId, stream);
+        FfiConverterString.INSTANCE.Write(value.Status, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.WriterEpoch, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.ManifestVersion, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.CurrentGeneration, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.ReplayAfterWalEntryPosition, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.WalEntryPositionLastSeen, stream);
+        FfiConverterSequenceTypeRteSsTableStats.INSTANCE.Write(value.Sstables, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.Compacting, stream);
+        FfiConverterOptionalSequenceTypeRteMemtableStats.INSTANCE.Write(value.Memtables, stream);
     }
 }
-
-
 
 /// <summary>
 /// A MemWAL write spec, installed with [`crate::Table::enable_rte`].
 /// </summary>
 /// <param name="MaintainedIndexes">
 /// Indexes the MemWAL keeps up to date in memory as rows are appended.
-/// 
+///
 /// `None` maintains every index the table has when the spec is installed (a snapshot:
 /// indexes created later need the spec unset and set again), failing if one cannot be
 /// maintained. A list is taken verbatim; an empty list maintains nothing.
-/// 
+///
 /// [`crate::Table::get_rte_spec`] always reports the concrete, resolved list.
 /// </param>
 /// <param name="WriterConfigDefaults">
@@ -8730,8 +10098,8 @@ class FfiConverterTypeRteTableShardStats: FfiConverterRustBuffer<RteTableShardSt
 /// `ShardWriter` config field names (duration knobs use a `_ms` suffix); values are their
 /// string encodings.
 /// </param>
-internal record RteWriteSpec (
-    RteSharding Sharding, 
+internal record RteWriteSpec(
+    RteSharding Sharding,
     /// <summary>
     /// Indexes the MemWAL keeps up to date in memory as rows are appended.
     ///
@@ -8741,20 +10109,21 @@ internal record RteWriteSpec (
     ///
     /// [`crate::Table::get_rte_spec`] always reports the concrete, resolved list.
     /// </summary>
-    string[]? MaintainedIndexes, 
+    string[]? MaintainedIndexes,
     /// <summary>
     /// Default `ShardWriter` configuration recorded in the MemWAL index. Keys are
     /// `ShardWriter` config field names (duration knobs use a `_ms` suffix); values are their
     /// string encodings.
     /// </summary>
     Dictionary<string, string> WriterConfigDefaults
-) {
-}
+) { }
 
-class FfiConverterTypeRteWriteSpec: FfiConverterRustBuffer<RteWriteSpec> {
+class FfiConverterTypeRteWriteSpec : FfiConverterRustBuffer<RteWriteSpec>
+{
     public static FfiConverterTypeRteWriteSpec INSTANCE = new FfiConverterTypeRteWriteSpec();
 
-    public override RteWriteSpec Read(BigEndianStream stream) {
+    public override RteWriteSpec Read(BigEndianStream stream)
+    {
         return new RteWriteSpec(
             Sharding: FfiConverterTypeRteSharding.INSTANCE.Read(stream),
             MaintainedIndexes: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
@@ -8762,36 +10131,35 @@ class FfiConverterTypeRteWriteSpec: FfiConverterRustBuffer<RteWriteSpec> {
         );
     }
 
-    public override int AllocationSize(RteWriteSpec value) {
+    public override int AllocationSize(RteWriteSpec value)
+    {
         return 0
             + FfiConverterTypeRteSharding.INSTANCE.AllocationSize(value.Sharding)
             + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.MaintainedIndexes)
-            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(value.WriterConfigDefaults);
+            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(
+                value.WriterConfigDefaults
+            );
     }
 
-    public override void Write(RteWriteSpec value, BigEndianStream stream) {
-            FfiConverterTypeRteSharding.INSTANCE.Write(value.Sharding, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.MaintainedIndexes, stream);
-            FfiConverterDictionaryStringString.INSTANCE.Write(value.WriterConfigDefaults, stream);
+    public override void Write(RteWriteSpec value, BigEndianStream stream)
+    {
+        FfiConverterTypeRteSharding.INSTANCE.Write(value.Sharding, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.MaintainedIndexes, stream);
+        FfiConverterDictionaryStringString.INSTANCE.Write(value.WriterConfigDefaults, stream);
     }
 }
-
-
 
 /// <summary>
 /// One column of a table [`schema`][crate::Table::schema].
 /// </summary>
-internal record SchemaField (
-    string Name, 
-    DataType DataType, 
-    bool Nullable
-) {
-}
+internal record SchemaField(string Name, DataType DataType, bool Nullable) { }
 
-class FfiConverterTypeSchemaField: FfiConverterRustBuffer<SchemaField> {
+class FfiConverterTypeSchemaField : FfiConverterRustBuffer<SchemaField>
+{
     public static FfiConverterTypeSchemaField INSTANCE = new FfiConverterTypeSchemaField();
 
-    public override SchemaField Read(BigEndianStream stream) {
+    public override SchemaField Read(BigEndianStream stream)
+    {
         return new SchemaField(
             Name: FfiConverterString.INSTANCE.Read(stream),
             DataType: FfiConverterTypeDataType.INSTANCE.Read(stream),
@@ -8799,21 +10167,21 @@ class FfiConverterTypeSchemaField: FfiConverterRustBuffer<SchemaField> {
         );
     }
 
-    public override int AllocationSize(SchemaField value) {
+    public override int AllocationSize(SchemaField value)
+    {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.Name)
             + FfiConverterTypeDataType.INSTANCE.AllocationSize(value.DataType)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.Nullable);
     }
 
-    public override void Write(SchemaField value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.Name, stream);
-            FfiConverterTypeDataType.INSTANCE.Write(value.DataType, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.Nullable, stream);
+    public override void Write(SchemaField value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.Name, stream);
+        FfiConverterTypeDataType.INSTANCE.Write(value.DataType, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.Nullable, stream);
     }
 }
-
-
 
 /// <summary>
 /// Configuration for [`crate::EmbeddingRegistry::register_sentence_transformers`]. See
@@ -8843,40 +10211,43 @@ class FfiConverterTypeSchemaField: FfiConverterRustBuffer<SchemaField> {
 /// Path to the model weights file *inside* the HuggingFace repo. Defaults to
 /// `model.safetensors`.
 /// </param>
-internal record SentenceTransformersConfig (
+internal record SentenceTransformersConfig(
     /// <summary>
     /// HuggingFace `sentence-transformers/{model}` model name. Defaults to `all-MiniLM-L6-v2`.
     /// </summary>
-    string? Model, 
+    string? Model,
     /// <summary>
     /// L2-normalize output vectors. Defaults to `true`.
     /// </summary>
-    bool? Normalize, 
+    bool? Normalize,
     /// <summary>
     /// Skips a model inference call to detect the embedding dimension, if already known.
     /// </summary>
-    uint? Dimension, 
-    string? Revision, 
+    uint? Dimension,
+    string? Revision,
     /// <summary>
     /// Path to the config file *inside* the HuggingFace repo. Defaults to `config.json`.
     /// </summary>
-    string? ConfigPath, 
+    string? ConfigPath,
     /// <summary>
     /// Path to the tokenizer file *inside* the HuggingFace repo. Defaults to `tokenizer.json`.
     /// </summary>
-    string? TokenizerPath, 
+    string? TokenizerPath,
     /// <summary>
     /// Path to the model weights file *inside* the HuggingFace repo. Defaults to
     /// `model.safetensors`.
     /// </summary>
     string? ModelPath
-) {
-}
+) { }
 
-class FfiConverterTypeSentenceTransformersConfig: FfiConverterRustBuffer<SentenceTransformersConfig> {
-    public static FfiConverterTypeSentenceTransformersConfig INSTANCE = new FfiConverterTypeSentenceTransformersConfig();
+class FfiConverterTypeSentenceTransformersConfig
+    : FfiConverterRustBuffer<SentenceTransformersConfig>
+{
+    public static FfiConverterTypeSentenceTransformersConfig INSTANCE =
+        new FfiConverterTypeSentenceTransformersConfig();
 
-    public override SentenceTransformersConfig Read(BigEndianStream stream) {
+    public override SentenceTransformersConfig Read(BigEndianStream stream)
+    {
         return new SentenceTransformersConfig(
             Model: FfiConverterOptionalString.INSTANCE.Read(stream),
             Normalize: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
@@ -8888,7 +10259,8 @@ class FfiConverterTypeSentenceTransformersConfig: FfiConverterRustBuffer<Sentenc
         );
     }
 
-    public override int AllocationSize(SentenceTransformersConfig value) {
+    public override int AllocationSize(SentenceTransformersConfig value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Model)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Normalize)
@@ -8899,18 +10271,17 @@ class FfiConverterTypeSentenceTransformersConfig: FfiConverterRustBuffer<Sentenc
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ModelPath);
     }
 
-    public override void Write(SentenceTransformersConfig value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.Model, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.Normalize, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Dimension, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Revision, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ConfigPath, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.TokenizerPath, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.ModelPath, stream);
+    public override void Write(SentenceTransformersConfig value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.Model, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.Normalize, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Dimension, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Revision, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ConfigPath, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.TokenizerPath, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ModelPath, stream);
     }
 }
-
-
 
 /// <summary>
 /// Timeout settings for a LanceDB Cloud/Enterprise connection's HTTP client. Durations
@@ -8928,30 +10299,31 @@ class FfiConverterTypeSentenceTransformersConfig: FfiConverterRustBuffer<Sentenc
 /// <param name="PoolIdleTimeoutMillis">
 /// Timeout for keeping idle connections alive.
 /// </param>
-internal record TimeoutConfig (
+internal record TimeoutConfig(
     /// <summary>
     /// Overall timeout for an entire request (connect + send + read).
     /// </summary>
-    ulong? TimeoutMillis, 
+    ulong? TimeoutMillis,
     /// <summary>
     /// Timeout for establishing a connection to the server.
     /// </summary>
-    ulong? ConnectTimeoutMillis, 
+    ulong? ConnectTimeoutMillis,
     /// <summary>
     /// Timeout for reading a response from the server.
     /// </summary>
-    ulong? ReadTimeoutMillis, 
+    ulong? ReadTimeoutMillis,
     /// <summary>
     /// Timeout for keeping idle connections alive.
     /// </summary>
     ulong? PoolIdleTimeoutMillis
-) {
-}
+) { }
 
-class FfiConverterTypeTimeoutConfig: FfiConverterRustBuffer<TimeoutConfig> {
+class FfiConverterTypeTimeoutConfig : FfiConverterRustBuffer<TimeoutConfig>
+{
     public static FfiConverterTypeTimeoutConfig INSTANCE = new FfiConverterTypeTimeoutConfig();
 
-    public override TimeoutConfig Read(BigEndianStream stream) {
+    public override TimeoutConfig Read(BigEndianStream stream)
+    {
         return new TimeoutConfig(
             TimeoutMillis: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
             ConnectTimeoutMillis: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
@@ -8960,7 +10332,8 @@ class FfiConverterTypeTimeoutConfig: FfiConverterRustBuffer<TimeoutConfig> {
         );
     }
 
-    public override int AllocationSize(TimeoutConfig value) {
+    public override int AllocationSize(TimeoutConfig value)
+    {
         return 0
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.TimeoutMillis)
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.ConnectTimeoutMillis)
@@ -8968,15 +10341,14 @@ class FfiConverterTypeTimeoutConfig: FfiConverterRustBuffer<TimeoutConfig> {
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.PoolIdleTimeoutMillis);
     }
 
-    public override void Write(TimeoutConfig value, BigEndianStream stream) {
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.TimeoutMillis, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.ConnectTimeoutMillis, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.ReadTimeoutMillis, stream);
-            FfiConverterOptionalUInt64.INSTANCE.Write(value.PoolIdleTimeoutMillis, stream);
+    public override void Write(TimeoutConfig value, BigEndianStream stream)
+    {
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.TimeoutMillis, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.ConnectTimeoutMillis, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.ReadTimeoutMillis, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.PoolIdleTimeoutMillis, stream);
     }
 }
-
-
 
 /// <summary>
 /// TLS/mTLS settings for a LanceDB Cloud/Enterprise connection's HTTP client.
@@ -8993,30 +10365,31 @@ class FfiConverterTypeTimeoutConfig: FfiConverterRustBuffer<TimeoutConfig> {
 /// <param name="AssertHostname">
 /// Whether to verify the hostname in the server's certificate.
 /// </param>
-internal record TlsConfig (
+internal record TlsConfig(
     /// <summary>
     /// Path to the client certificate file (PEM format).
     /// </summary>
-    string? CertFile, 
+    string? CertFile,
     /// <summary>
     /// Path to the client private key file (PEM format).
     /// </summary>
-    string? KeyFile, 
+    string? KeyFile,
     /// <summary>
     /// Path to the CA certificate file for server verification (PEM format).
     /// </summary>
-    string? SslCaCert, 
+    string? SslCaCert,
     /// <summary>
     /// Whether to verify the hostname in the server's certificate.
     /// </summary>
     bool AssertHostname
-) {
-}
+) { }
 
-class FfiConverterTypeTlsConfig: FfiConverterRustBuffer<TlsConfig> {
+class FfiConverterTypeTlsConfig : FfiConverterRustBuffer<TlsConfig>
+{
     public static FfiConverterTypeTlsConfig INSTANCE = new FfiConverterTypeTlsConfig();
 
-    public override TlsConfig Read(BigEndianStream stream) {
+    public override TlsConfig Read(BigEndianStream stream)
+    {
         return new TlsConfig(
             CertFile: FfiConverterOptionalString.INSTANCE.Read(stream),
             KeyFile: FfiConverterOptionalString.INSTANCE.Read(stream),
@@ -9025,7 +10398,8 @@ class FfiConverterTypeTlsConfig: FfiConverterRustBuffer<TlsConfig> {
         );
     }
 
-    public override int AllocationSize(TlsConfig value) {
+    public override int AllocationSize(TlsConfig value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.CertFile)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.KeyFile)
@@ -9033,15 +10407,14 @@ class FfiConverterTypeTlsConfig: FfiConverterRustBuffer<TlsConfig> {
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.AssertHostname);
     }
 
-    public override void Write(TlsConfig value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.CertFile, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.KeyFile, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.SslCaCert, stream);
-            FfiConverterBoolean.INSTANCE.Write(value.AssertHostname, stream);
+    public override void Write(TlsConfig value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.CertFile, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.KeyFile, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.SslCaCert, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.AssertHostname, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::update_with_options`].
@@ -9050,35 +10423,33 @@ class FfiConverterTypeTlsConfig: FfiConverterRustBuffer<TlsConfig> {
 /// Restricts the update to rows matching this SQL filter. When absent,
 /// every row is updated.
 /// </param>
-internal record UpdateOptions (
+internal record UpdateOptions(
     /// <summary>
     /// Restricts the update to rows matching this SQL filter. When absent,
     /// every row is updated.
     /// </summary>
     string? Filter
-) {
-}
+) { }
 
-class FfiConverterTypeUpdateOptions: FfiConverterRustBuffer<UpdateOptions> {
+class FfiConverterTypeUpdateOptions : FfiConverterRustBuffer<UpdateOptions>
+{
     public static FfiConverterTypeUpdateOptions INSTANCE = new FfiConverterTypeUpdateOptions();
 
-    public override UpdateOptions Read(BigEndianStream stream) {
-        return new UpdateOptions(
-            Filter: FfiConverterOptionalString.INSTANCE.Read(stream)
-        );
+    public override UpdateOptions Read(BigEndianStream stream)
+    {
+        return new UpdateOptions(Filter: FfiConverterOptionalString.INSTANCE.Read(stream));
     }
 
-    public override int AllocationSize(UpdateOptions value) {
-        return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter);
+    public override int AllocationSize(UpdateOptions value)
+    {
+        return 0 + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter);
     }
 
-    public override void Write(UpdateOptions value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+    public override void Write(UpdateOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
     }
 }
-
-
 
 /// <summary>
 /// Metadata returned by [`crate::Table::update`] and
@@ -9087,38 +10458,39 @@ class FfiConverterTypeUpdateOptions: FfiConverterRustBuffer<UpdateOptions> {
 /// <param name="Version">
 /// The commit version associated with the update, or `0` if unknown.
 /// </param>
-internal record UpdateResult (
-    ulong RowsUpdated, 
+internal record UpdateResult(
+    ulong RowsUpdated,
     /// <summary>
     /// The commit version associated with the update, or `0` if unknown.
     /// </summary>
     ulong Version
-) {
-}
+) { }
 
-class FfiConverterTypeUpdateResult: FfiConverterRustBuffer<UpdateResult> {
+class FfiConverterTypeUpdateResult : FfiConverterRustBuffer<UpdateResult>
+{
     public static FfiConverterTypeUpdateResult INSTANCE = new FfiConverterTypeUpdateResult();
 
-    public override UpdateResult Read(BigEndianStream stream) {
+    public override UpdateResult Read(BigEndianStream stream)
+    {
         return new UpdateResult(
             RowsUpdated: FfiConverterUInt64.INSTANCE.Read(stream),
             Version: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
-    public override int AllocationSize(UpdateResult value) {
+    public override int AllocationSize(UpdateResult value)
+    {
         return 0
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.RowsUpdated)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version);
     }
 
-    public override void Write(UpdateResult value, BigEndianStream stream) {
-            FfiConverterUInt64.INSTANCE.Write(value.RowsUpdated, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
+    public override void Write(UpdateResult value, BigEndianStream stream)
+    {
+        FfiConverterUInt64.INSTANCE.Write(value.RowsUpdated, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
     }
 }
-
-
 
 /// <summary>
 /// Options for [`crate::Table::vector_search_with_options`].
@@ -9153,52 +10525,54 @@ class FfiConverterTypeUpdateResult: FfiConverterRustBuffer<UpdateResult> {
 /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
 /// base table only.
 /// </param>
-internal record VectorQueryOptions (
+internal record VectorQueryOptions(
     /// <summary>
     /// SQL filter restricting which rows are considered.
     /// </summary>
-    string? Filter, 
+    string? Filter,
     /// <summary>
     /// Columns to project. When absent, every column is returned.
     /// </summary>
-    string[]? SelectColumns, 
+    string[]? SelectColumns,
     /// <summary>
     /// Maximum number of rows to return. Defaults to LanceDB's own default
     /// (10) when absent.
     /// </summary>
-    uint? Limit, 
+    uint? Limit,
     /// <summary>
     /// The vector column to search. Required when a table has more than one
     /// vector column; otherwise LanceDB infers it.
     /// </summary>
-    string? Column, 
+    string? Column,
     /// <summary>
     /// Number of IVF partitions to probe. Higher values trade latency for
     /// recall.
     /// </summary>
-    uint? Nprobes, 
+    uint? Nprobes,
     /// <summary>
     /// Over-fetch this many times `limit` candidates before final ranking.
     /// </summary>
-    uint? RefineFactor, 
+    uint? RefineFactor,
     /// <summary>
     /// Distance metric to use. Defaults to the metric the index was built
     /// with, or L2 for an unindexed search.
     /// </summary>
-    DistanceType? DistanceType, 
+    DistanceType? DistanceType,
     /// <summary>
     /// MemWAL read routing. Unset reads through the LSM tiers when the table has an LSM write
     /// spec (so un-compacted upserts are visible); `true` requires a spec; `false` reads the
     /// base table only.
     /// </summary>
     bool? UseRte
-) {
-}
+) { }
 
-class FfiConverterTypeVectorQueryOptions: FfiConverterRustBuffer<VectorQueryOptions> {
-    public static FfiConverterTypeVectorQueryOptions INSTANCE = new FfiConverterTypeVectorQueryOptions();
+class FfiConverterTypeVectorQueryOptions : FfiConverterRustBuffer<VectorQueryOptions>
+{
+    public static FfiConverterTypeVectorQueryOptions INSTANCE =
+        new FfiConverterTypeVectorQueryOptions();
 
-    public override VectorQueryOptions Read(BigEndianStream stream) {
+    public override VectorQueryOptions Read(BigEndianStream stream)
+    {
         return new VectorQueryOptions(
             Filter: FfiConverterOptionalString.INSTANCE.Read(stream),
             SelectColumns: FfiConverterOptionalSequenceString.INSTANCE.Read(stream),
@@ -9211,7 +10585,8 @@ class FfiConverterTypeVectorQueryOptions: FfiConverterRustBuffer<VectorQueryOpti
         );
     }
 
-    public override int AllocationSize(VectorQueryOptions value) {
+    public override int AllocationSize(VectorQueryOptions value)
+    {
         return 0
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Filter)
             + FfiConverterOptionalSequenceString.INSTANCE.AllocationSize(value.SelectColumns)
@@ -9223,101 +10598,137 @@ class FfiConverterTypeVectorQueryOptions: FfiConverterRustBuffer<VectorQueryOpti
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.UseRte);
     }
 
-    public override void Write(VectorQueryOptions value, BigEndianStream stream) {
-            FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
-            FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
-            FfiConverterOptionalString.INSTANCE.Write(value.Column, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.Nprobes, stream);
-            FfiConverterOptionalUInt32.INSTANCE.Write(value.RefineFactor, stream);
-            FfiConverterOptionalTypeDistanceType.INSTANCE.Write(value.DistanceType, stream);
-            FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
+    public override void Write(VectorQueryOptions value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.Filter, stream);
+        FfiConverterOptionalSequenceString.INSTANCE.Write(value.SelectColumns, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Column, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Nprobes, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.RefineFactor, stream);
+        FfiConverterOptionalTypeDistanceType.INSTANCE.Write(value.DistanceType, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.UseRte, stream);
     }
 }
-
-
-
-
 
 /// <summary>
 /// Whether [`crate::Table::add_with_options`] appends to or replaces a
 /// table's contents.
 /// </summary>
-internal enum AddMode: int {
+internal enum AddMode : int
+{
     Append,
-    Overwrite
+    Overwrite,
 }
 
-class FfiConverterTypeAddMode: FfiConverterRustBuffer<AddMode> {
+class FfiConverterTypeAddMode : FfiConverterRustBuffer<AddMode>
+{
     public static FfiConverterTypeAddMode INSTANCE = new FfiConverterTypeAddMode();
 
-    public override AddMode Read(BigEndianStream stream) {
+    public override AddMode Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
-            case 1: return AddMode.Append;
-            case 2: return AddMode.Overwrite;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeAddMode.Read()", value));
+        switch (value)
+        {
+            case 1:
+                return AddMode.Append;
+            case 2:
+                return AddMode.Overwrite;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeAddMode.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(AddMode value) {
+    public override int AllocationSize(AddMode value)
+    {
         return 4;
     }
 
-    public override void Write(AddMode value, BigEndianStream stream) {
-        switch (value) {
-            case AddMode.Append: stream.WriteInt(1); break;
-            case AddMode.Overwrite: stream.WriteInt(2); break;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeAddMode.Write()", value));
+    public override void Write(AddMode value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case AddMode.Append:
+                stream.WriteInt(1);
+                break;
+            case AddMode.Overwrite:
+                stream.WriteInt(2);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeAddMode.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// Which Bedrock embedding model to use. See
 /// `lancedb::embeddings::bedrock::BedrockEmbeddingModel`.
 /// </summary>
-internal enum BedrockEmbeddingModel: int {
+internal enum BedrockEmbeddingModel : int
+{
     TitanEmbedding,
-    CohereLarge
+    CohereLarge,
 }
 
-class FfiConverterTypeBedrockEmbeddingModel: FfiConverterRustBuffer<BedrockEmbeddingModel> {
-    public static FfiConverterTypeBedrockEmbeddingModel INSTANCE = new FfiConverterTypeBedrockEmbeddingModel();
+class FfiConverterTypeBedrockEmbeddingModel : FfiConverterRustBuffer<BedrockEmbeddingModel>
+{
+    public static FfiConverterTypeBedrockEmbeddingModel INSTANCE =
+        new FfiConverterTypeBedrockEmbeddingModel();
 
-    public override BedrockEmbeddingModel Read(BigEndianStream stream) {
+    public override BedrockEmbeddingModel Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
-            case 1: return BedrockEmbeddingModel.TitanEmbedding;
-            case 2: return BedrockEmbeddingModel.CohereLarge;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeBedrockEmbeddingModel.Read()", value));
+        switch (value)
+        {
+            case 1:
+                return BedrockEmbeddingModel.TitanEmbedding;
+            case 2:
+                return BedrockEmbeddingModel.CohereLarge;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeBedrockEmbeddingModel.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(BedrockEmbeddingModel value) {
+    public override int AllocationSize(BedrockEmbeddingModel value)
+    {
         return 4;
     }
 
-    public override void Write(BedrockEmbeddingModel value, BigEndianStream stream) {
-        switch (value) {
-            case BedrockEmbeddingModel.TitanEmbedding: stream.WriteInt(1); break;
-            case BedrockEmbeddingModel.CohereLarge: stream.WriteInt(2); break;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeBedrockEmbeddingModel.Write()", value));
+    public override void Write(BedrockEmbeddingModel value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case BedrockEmbeddingModel.TitanEmbedding:
+                stream.WriteInt(1);
+                break;
+            case BedrockEmbeddingModel.CohereLarge:
+                stream.WriteInt(2);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeBedrockEmbeddingModel.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// Supported column data types for a [`SchemaField`].
@@ -9326,72 +10737,63 @@ class FfiConverterTypeBedrockEmbeddingModel: FfiConverterRustBuffer<BedrockEmbed
 /// (scalars plus fixed-size float32 vectors); more variants can be added as
 /// binding coverage grows.
 /// </summary>
-internal record DataType {
-    
-    public record Boolean: DataType {}
-    
-    
-    public record Int32: DataType {}
-    
-    
-    public record Int64: DataType {}
-    
-    
-    public record Float32: DataType {}
-    
-    
-    public record Float64: DataType {}
-    
-    
-    public record Utf8: DataType {}
-    
-    
+internal record DataType
+{
+    public record Boolean : DataType { }
+
+    public record Int32 : DataType { }
+
+    public record Int64 : DataType { }
+
+    public record Float32 : DataType { }
+
+    public record Float64 : DataType { }
+
+    public record Utf8 : DataType { }
+
     /// <summary>
     /// A fixed-size list of `Float32`, LanceDB's vector column representation.
     /// </summary>
-    public record Vector (
-        uint Dimension
-    ) : DataType {}
-    
-
-    
+    public record Vector(uint Dimension) : DataType { }
 }
 
-class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>{
+class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>
+{
     public static FfiConverterRustBuffer<DataType> INSTANCE = new FfiConverterTypeDataType();
 
-    public override DataType Read(BigEndianStream stream) {
+    public override DataType Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
+        switch (value)
+        {
             case 1:
-                return new DataType.Boolean(
-                );
+                return new DataType.Boolean();
             case 2:
-                return new DataType.Int32(
-                );
+                return new DataType.Int32();
             case 3:
-                return new DataType.Int64(
-                );
+                return new DataType.Int64();
             case 4:
-                return new DataType.Float32(
-                );
+                return new DataType.Float32();
             case 5:
-                return new DataType.Float64(
-                );
+                return new DataType.Float64();
             case 6:
-                return new DataType.Utf8(
-                );
+                return new DataType.Utf8();
             case 7:
-                return new DataType.Vector(
-                    FfiConverterUInt32.INSTANCE.Read(stream)
-                );
+                return new DataType.Vector(FfiConverterUInt32.INSTANCE.Read(stream));
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDataType.Read()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeDataType.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(DataType value) {
-        switch (value) {
+    public override int AllocationSize(DataType value)
+    {
+        switch (value)
+        {
             case DataType.Boolean variant_value:
                 return 4;
             case DataType.Int32 variant_value:
@@ -9405,15 +10807,21 @@ class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>{
             case DataType.Utf8 variant_value:
                 return 4;
             case DataType.Vector variant_value:
-                return 4
-                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Dimension);
+                return 4 + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Dimension);
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDataType.AllocationSize()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeDataType.AllocationSize()",
+                        value
+                    )
+                );
         }
     }
 
-    public override void Write(DataType value, BigEndianStream stream) {
-        switch (value) {
+    public override void Write(DataType value, BigEndianStream stream)
+    {
+        switch (value)
+        {
             case DataType.Boolean variant_value:
                 stream.WriteInt(1);
                 break;
@@ -9437,64 +10845,88 @@ class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>{
                 FfiConverterUInt32.INSTANCE.Write(variant_value.Dimension, stream);
                 break;
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDataType.Write()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeDataType.Write()",
+                        value
+                    )
+                );
         }
     }
 }
 
-
-
-
-
-
-
 /// <summary>
 /// Distance metric used by a vector index or vector search.
 /// </summary>
-internal enum DistanceType: int {
+internal enum DistanceType : int
+{
     /// <summary>
     /// Euclidean distance.
     /// </summary>
     L2,
     Cosine,
     Dot,
-    Hamming
+    Hamming,
 }
 
-class FfiConverterTypeDistanceType: FfiConverterRustBuffer<DistanceType> {
+class FfiConverterTypeDistanceType : FfiConverterRustBuffer<DistanceType>
+{
     public static FfiConverterTypeDistanceType INSTANCE = new FfiConverterTypeDistanceType();
 
-    public override DistanceType Read(BigEndianStream stream) {
+    public override DistanceType Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
-            case 1: return DistanceType.L2;
-            case 2: return DistanceType.Cosine;
-            case 3: return DistanceType.Dot;
-            case 4: return DistanceType.Hamming;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDistanceType.Read()", value));
+        switch (value)
+        {
+            case 1:
+                return DistanceType.L2;
+            case 2:
+                return DistanceType.Cosine;
+            case 3:
+                return DistanceType.Dot;
+            case 4:
+                return DistanceType.Hamming;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeDistanceType.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(DistanceType value) {
+    public override int AllocationSize(DistanceType value)
+    {
         return 4;
     }
 
-    public override void Write(DistanceType value, BigEndianStream stream) {
-        switch (value) {
-            case DistanceType.L2: stream.WriteInt(1); break;
-            case DistanceType.Cosine: stream.WriteInt(2); break;
-            case DistanceType.Dot: stream.WriteInt(3); break;
-            case DistanceType.Hamming: stream.WriteInt(4); break;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDistanceType.Write()", value));
+    public override void Write(DistanceType value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case DistanceType.L2:
+                stream.WriteInt(1);
+                break;
+            case DistanceType.Cosine:
+                stream.WriteInt(2);
+                break;
+            case DistanceType.Dot:
+                stream.WriteInt(3);
+                break;
+            case DistanceType.Hamming:
+                stream.WriteInt(4);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeDistanceType.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// Error type returned by the UniFFI bindings.
@@ -9503,230 +10935,223 @@ class FfiConverterTypeDistanceType: FfiConverterRustBuffer<DistanceType> {
 /// stable set of categories that are cheap to represent across the FFI
 /// boundary; the original message is preserved on every variant.
 /// </summary>
-internal class Exception: UniffiException {
-    Exception() : base() {}
-    Exception(String @Message) : base(@Message) {}
+internal class Exception : UniffiException
+{
+    Exception()
+        : base() { }
+
+    Exception(String @Message)
+        : base(@Message) { }
 
     // Each variant is a nested class
-    
+
     /// <summary>
     /// No table exists with the requested name.
     /// </summary>
-    
-    public class TableNotFound : Exception {
+    public class TableNotFound : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public TableNotFound(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public TableNotFound(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// A table with the requested name already exists.
     /// </summary>
-    
-    public class TableAlreadyExists : Exception {
+    public class TableAlreadyExists : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public TableAlreadyExists(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public TableAlreadyExists(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// No database/connection could be found at the requested location.
     /// </summary>
-    
-    public class DatabaseNotFound : Exception {
+    public class DatabaseNotFound : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public DatabaseNotFound(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public DatabaseNotFound(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// No index exists with the requested name.
     /// </summary>
-    
-    public class IndexNotFound : Exception {
+    public class IndexNotFound : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public IndexNotFound(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public IndexNotFound(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// Invalid input or invalid API usage, including malformed JSON rows,
     /// empty required fields, and predicates or expressions LanceDB rejected.
     /// </summary>
-    
-    public class Invalid : Exception {
+    public class Invalid : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public Invalid(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public Invalid(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// The requested schema is invalid or incompatible with existing data.
     /// </summary>
-    
-    public class Schema : Exception {
+    public class Schema : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public Schema(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public Schema(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// The operation is not supported, either by LanceDB itself or by the
     /// current coverage of these bindings.
     /// </summary>
-    
-    public class NotSupported : Exception {
+    public class NotSupported : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public NotSupported(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public NotSupported(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
+
     /// <summary>
     /// Internal failure inside LanceDB or the binding layer.
     /// </summary>
-    
-    public class Internal : Exception {
+    public class Internal : Exception
+    {
         // Members
         public string @message;
 
         // Constructor
-        public Internal(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
+        public Internal(string @message)
+            : base("@message" + "=" + @message)
+        {
             this.@message = @message;
         }
     }
-    
-
-    
 }
 
-class FfiConverterTypeError : FfiConverterRustBuffer<Exception>, CallStatusErrorHandler<Exception> {
+class FfiConverterTypeError : FfiConverterRustBuffer<Exception>, CallStatusErrorHandler<Exception>
+{
     public static FfiConverterTypeError INSTANCE = new FfiConverterTypeError();
 
-    public override Exception Read(BigEndianStream stream) {
+    public override Exception Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
+        switch (value)
+        {
             case 1:
-                return new Exception.TableNotFound(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.TableNotFound(FfiConverterString.INSTANCE.Read(stream));
             case 2:
-                return new Exception.TableAlreadyExists(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.TableAlreadyExists(FfiConverterString.INSTANCE.Read(stream));
             case 3:
-                return new Exception.DatabaseNotFound(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.DatabaseNotFound(FfiConverterString.INSTANCE.Read(stream));
             case 4:
-                return new Exception.IndexNotFound(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.IndexNotFound(FfiConverterString.INSTANCE.Read(stream));
             case 5:
-                return new Exception.Invalid(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.Invalid(FfiConverterString.INSTANCE.Read(stream));
             case 6:
-                return new Exception.Schema(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.Schema(FfiConverterString.INSTANCE.Read(stream));
             case 7:
-                return new Exception.NotSupported(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.NotSupported(FfiConverterString.INSTANCE.Read(stream));
             case 8:
-                return new Exception.Internal(
-                    FfiConverterString.INSTANCE.Read(stream));
+                return new Exception.Internal(FfiConverterString.INSTANCE.Read(stream));
             default:
-                throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeError.Read()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid error value '{0}' in FfiConverterTypeError.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(Exception value) {
-        switch (value) {
-
+    public override int AllocationSize(Exception value)
+    {
+        switch (value)
+        {
             case Exception.TableNotFound variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.TableAlreadyExists variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.DatabaseNotFound variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.IndexNotFound variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.Invalid variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.Schema variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.NotSupported variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case Exception.Internal variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
             default:
-                throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeError.AllocationSize()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid error value '{0}' in FfiConverterTypeError.AllocationSize()",
+                        value
+                    )
+                );
         }
     }
 
-    public override void Write(Exception value, BigEndianStream stream) {
-        switch (value) {
+    public override void Write(Exception value, BigEndianStream stream)
+    {
+        switch (value)
+        {
             case Exception.TableNotFound variant_value:
                 stream.WriteInt(1);
                 FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
@@ -9760,14 +11185,15 @@ class FfiConverterTypeError : FfiConverterRustBuffer<Exception>, CallStatusError
                 FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
                 break;
             default:
-                throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeError.Write()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid error value '{0}' in FfiConverterTypeError.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
 
 /// <summary>
 /// Index configuration for [`crate::Table::create_index`] and
@@ -9777,91 +11203,71 @@ class FfiConverterTypeError : FfiConverterRustBuffer<Exception>, CallStatusError
 /// `lancedb::index::Index` for the full set (R-tree, N-gram, bloom filter,
 /// label-list, IVF-RQ, and the raw IVF-HNSW variants are not yet exposed).
 /// </summary>
-internal record Index {
-    
+internal record Index
+{
     /// <summary>
     /// Let LanceDB choose an index type appropriate for the column.
     /// </summary>
-    public record Auto: Index {}
-    
-    
+    public record Auto : Index { }
+
     /// <summary>
     /// Sorted scalar index; best for highly-selective equality/range
     /// queries over numeric, temporal, or string columns.
     /// </summary>
-    public record BTree: Index {}
-    
-    
+    public record BTree : Index { }
+
     /// <summary>
     /// Bitmap index for low-cardinality scalar columns.
     /// </summary>
-    public record Bitmap: Index {}
-    
-    
+    public record Bitmap : Index { }
+
     /// <summary>
     /// Full-text search index using BM25, with default tokenization.
     /// </summary>
-    public record Fts: Index {}
-    
-    
+    public record Fts : Index { }
+
     /// <summary>
     /// IVF index storing raw (unquantized) vectors. Highest recall, most
     /// memory.
     /// </summary>
-    public record IvfFlat (
-        DistanceType DistanceType,
-        uint? NumPartitions
-    ) : Index {}
-    
+    public record IvfFlat(DistanceType DistanceType, uint? NumPartitions) : Index { }
+
     /// <summary>
     /// IVF index with product quantization. The common default for large
     /// vector columns.
     /// </summary>
-    public record IvfPq (
-        DistanceType DistanceType,
-        uint? NumPartitions,
-        uint? NumSubVectors
-    ) : Index {}
-    
+    public record IvfPq(DistanceType DistanceType, uint? NumPartitions, uint? NumSubVectors)
+        : Index { }
+
     /// <summary>
     /// IVF index with scalar quantization.
     /// </summary>
-    public record IvfSq (
-        DistanceType DistanceType,
-        uint? NumPartitions
-    ) : Index {}
-    
+    public record IvfSq(DistanceType DistanceType, uint? NumPartitions) : Index { }
+
     /// <summary>
     /// IVF-HNSW index with product quantization.
     /// </summary>
-    public record IvfHnswPq (
-        DistanceType DistanceType,
-        uint? NumPartitions,
-        uint? NumSubVectors
-    ) : Index {}
-    
-
-    
+    public record IvfHnswPq(DistanceType DistanceType, uint? NumPartitions, uint? NumSubVectors)
+        : Index { }
 }
 
-class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>{
+class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>
+{
     public static FfiConverterRustBuffer<Index> INSTANCE = new FfiConverterTypeIndex();
 
-    public override Index Read(BigEndianStream stream) {
+    public override Index Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
+        switch (value)
+        {
             case 1:
-                return new Index.Auto(
-                );
+                return new Index.Auto();
             case 2:
-                return new Index.BTree(
-                );
+                return new Index.BTree();
             case 3:
-                return new Index.Bitmap(
-                );
+                return new Index.Bitmap();
             case 4:
-                return new Index.Fts(
-                );
+                return new Index.Fts();
             case 5:
                 return new Index.IvfFlat(
                     FfiConverterTypeDistanceType.INSTANCE.Read(stream),
@@ -9885,12 +11291,16 @@ class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>{
                     FfiConverterOptionalUInt32.INSTANCE.Read(stream)
                 );
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeIndex.Read()", value));
+                throw new InternalException(
+                    String.Format("invalid enum value '{0}' in FfiConverterTypeIndex.Read()", value)
+                );
         }
     }
 
-    public override int AllocationSize(Index value) {
-        switch (value) {
+    public override int AllocationSize(Index value)
+    {
+        switch (value)
+        {
             case Index.Auto variant_value:
                 return 4;
             case Index.BTree variant_value:
@@ -9901,29 +11311,56 @@ class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>{
                 return 4;
             case Index.IvfFlat variant_value:
                 return 4
-                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(variant_value.DistanceType)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumPartitions);
+                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(
+                        variant_value.DistanceType
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumPartitions
+                    );
             case Index.IvfPq variant_value:
                 return 4
-                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(variant_value.DistanceType)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumPartitions)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumSubVectors);
+                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(
+                        variant_value.DistanceType
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumPartitions
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumSubVectors
+                    );
             case Index.IvfSq variant_value:
                 return 4
-                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(variant_value.DistanceType)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumPartitions);
+                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(
+                        variant_value.DistanceType
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumPartitions
+                    );
             case Index.IvfHnswPq variant_value:
                 return 4
-                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(variant_value.DistanceType)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumPartitions)
-                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(variant_value.NumSubVectors);
+                    + FfiConverterTypeDistanceType.INSTANCE.AllocationSize(
+                        variant_value.DistanceType
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumPartitions
+                    )
+                    + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(
+                        variant_value.NumSubVectors
+                    );
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeIndex.AllocationSize()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeIndex.AllocationSize()",
+                        value
+                    )
+                );
         }
     }
 
-    public override void Write(Index value, BigEndianStream stream) {
-        switch (value) {
+    public override void Write(Index value, BigEndianStream stream)
+    {
+        switch (value)
+        {
             case Index.Auto variant_value:
                 stream.WriteInt(1);
                 break;
@@ -9959,117 +11396,146 @@ class FfiConverterTypeIndex : FfiConverterRustBuffer<Index>{
                 FfiConverterOptionalUInt32.INSTANCE.Write(variant_value.NumSubVectors, stream);
                 break;
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeIndex.Write()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeIndex.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// How [`crate::Table::hybrid_search`] normalizes each sub-query's scores before reranking.
 /// </summary>
-internal enum NormalizeMethod: int {
+internal enum NormalizeMethod : int
+{
     /// <summary>
     /// Min-max normalize the raw distances/scores into `[0, 1]`.
     /// </summary>
     Score,
+
     /// <summary>
     /// Replace the distances/scores with their ranks, then normalize those into `[0, 1]`.
     /// </summary>
-    Rank
+    Rank,
 }
 
-class FfiConverterTypeNormalizeMethod: FfiConverterRustBuffer<NormalizeMethod> {
+class FfiConverterTypeNormalizeMethod : FfiConverterRustBuffer<NormalizeMethod>
+{
     public static FfiConverterTypeNormalizeMethod INSTANCE = new FfiConverterTypeNormalizeMethod();
 
-    public override NormalizeMethod Read(BigEndianStream stream) {
+    public override NormalizeMethod Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
-            case 1: return NormalizeMethod.Score;
-            case 2: return NormalizeMethod.Rank;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Read()", value));
+        switch (value)
+        {
+            case 1:
+                return NormalizeMethod.Score;
+            case 2:
+                return NormalizeMethod.Rank;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(NormalizeMethod value) {
+    public override int AllocationSize(NormalizeMethod value)
+    {
         return 4;
     }
 
-    public override void Write(NormalizeMethod value, BigEndianStream stream) {
-        switch (value) {
-            case NormalizeMethod.Score: stream.WriteInt(1); break;
-            case NormalizeMethod.Rank: stream.WriteInt(2); break;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Write()", value));
+    public override void Write(NormalizeMethod value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case NormalizeMethod.Score:
+                stream.WriteInt(1);
+                break;
+            case NormalizeMethod.Rank:
+                stream.WriteInt(2);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeNormalizeMethod.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// OAuth authentication flow for [`OAuthConfig`].
 /// </summary>
-internal record OAuthFlow {
-    
+internal record OAuthFlow
+{
     /// <summary>
     /// Client Credentials grant (service-to-service / M2M). Requires `client_secret`
     /// on [`OAuthConfig`].
     /// </summary>
-    public record ClientCredentials: OAuthFlow {}
-    
-    
+    public record ClientCredentials : OAuthFlow { }
+
     /// <summary>
     /// Azure Managed Identity via IMDS (Azure VMs, AKS, App Service, Azure Functions).
     /// </summary>
-    public record AzureManagedIdentity (
-        string? ClientId
-    ) : OAuthFlow {}
-    
-
-    
+    public record AzureManagedIdentity(string? ClientId) : OAuthFlow { }
 }
 
-class FfiConverterTypeOAuthFlow : FfiConverterRustBuffer<OAuthFlow>{
+class FfiConverterTypeOAuthFlow : FfiConverterRustBuffer<OAuthFlow>
+{
     public static FfiConverterRustBuffer<OAuthFlow> INSTANCE = new FfiConverterTypeOAuthFlow();
 
-    public override OAuthFlow Read(BigEndianStream stream) {
+    public override OAuthFlow Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
+        switch (value)
+        {
             case 1:
-                return new OAuthFlow.ClientCredentials(
-                );
+                return new OAuthFlow.ClientCredentials();
             case 2:
                 return new OAuthFlow.AzureManagedIdentity(
                     FfiConverterOptionalString.INSTANCE.Read(stream)
                 );
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOAuthFlow.Read()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeOAuthFlow.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(OAuthFlow value) {
-        switch (value) {
+    public override int AllocationSize(OAuthFlow value)
+    {
+        switch (value)
+        {
             case OAuthFlow.ClientCredentials variant_value:
                 return 4;
             case OAuthFlow.AzureManagedIdentity variant_value:
                 return 4
                     + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.ClientId);
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOAuthFlow.AllocationSize()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeOAuthFlow.AllocationSize()",
+                        value
+                    )
+                );
         }
     }
 
-    public override void Write(OAuthFlow value, BigEndianStream stream) {
-        switch (value) {
+    public override void Write(OAuthFlow value, BigEndianStream stream)
+    {
+        switch (value)
+        {
             case OAuthFlow.ClientCredentials variant_value:
                 stream.WriteInt(1);
                 break;
@@ -10078,133 +11544,159 @@ class FfiConverterTypeOAuthFlow : FfiConverterRustBuffer<OAuthFlow>{
                 FfiConverterOptionalString.INSTANCE.Write(variant_value.ClientId, stream);
                 break;
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOAuthFlow.Write()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeOAuthFlow.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// Which OpenAI embedding model to use. See `lancedb::embeddings::openai::EmbeddingModel`.
 /// </summary>
-internal enum OpenAiEmbeddingModel: int {
+internal enum OpenAiEmbeddingModel : int
+{
     TextEmbeddingAda002,
     TextEmbedding3Small,
-    TextEmbedding3Large
+    TextEmbedding3Large,
 }
 
-class FfiConverterTypeOpenAiEmbeddingModel: FfiConverterRustBuffer<OpenAiEmbeddingModel> {
-    public static FfiConverterTypeOpenAiEmbeddingModel INSTANCE = new FfiConverterTypeOpenAiEmbeddingModel();
+class FfiConverterTypeOpenAiEmbeddingModel : FfiConverterRustBuffer<OpenAiEmbeddingModel>
+{
+    public static FfiConverterTypeOpenAiEmbeddingModel INSTANCE =
+        new FfiConverterTypeOpenAiEmbeddingModel();
 
-    public override OpenAiEmbeddingModel Read(BigEndianStream stream) {
+    public override OpenAiEmbeddingModel Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
-            case 1: return OpenAiEmbeddingModel.TextEmbeddingAda002;
-            case 2: return OpenAiEmbeddingModel.TextEmbedding3Small;
-            case 3: return OpenAiEmbeddingModel.TextEmbedding3Large;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOpenAiEmbeddingModel.Read()", value));
+        switch (value)
+        {
+            case 1:
+                return OpenAiEmbeddingModel.TextEmbeddingAda002;
+            case 2:
+                return OpenAiEmbeddingModel.TextEmbedding3Small;
+            case 3:
+                return OpenAiEmbeddingModel.TextEmbedding3Large;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeOpenAiEmbeddingModel.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(OpenAiEmbeddingModel value) {
+    public override int AllocationSize(OpenAiEmbeddingModel value)
+    {
         return 4;
     }
 
-    public override void Write(OpenAiEmbeddingModel value, BigEndianStream stream) {
-        switch (value) {
-            case OpenAiEmbeddingModel.TextEmbeddingAda002: stream.WriteInt(1); break;
-            case OpenAiEmbeddingModel.TextEmbedding3Small: stream.WriteInt(2); break;
-            case OpenAiEmbeddingModel.TextEmbedding3Large: stream.WriteInt(3); break;
-            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOpenAiEmbeddingModel.Write()", value));
+    public override void Write(OpenAiEmbeddingModel value, BigEndianStream stream)
+    {
+        switch (value)
+        {
+            case OpenAiEmbeddingModel.TextEmbeddingAda002:
+                stream.WriteInt(1);
+                break;
+            case OpenAiEmbeddingModel.TextEmbedding3Small:
+                stream.WriteInt(2);
+                break;
+            case OpenAiEmbeddingModel.TextEmbedding3Large:
+                stream.WriteInt(3);
+                break;
+            default:
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeOpenAiEmbeddingModel.Write()",
+                        value
+                    )
+                );
         }
     }
 }
-
-
-
-
-
-
 
 /// <summary>
 /// How a MemWAL write spec routes rows to shards.
 /// </summary>
-internal record RteSharding {
-    
+internal record RteSharding
+{
     /// <summary>
     /// Hash-bucket sharding by a scalar column (Iceberg-compatible Murmur3, so a row's bucket
     /// is stable across processes). `num_buckets` must be in `[1, 1024]`.
     /// </summary>
-    public record Bucket (
-        string Column,
-        uint NumBuckets
-    ) : RteSharding {}
-    
+    public record Bucket(string Column, uint NumBuckets) : RteSharding { }
+
     /// <summary>
     /// Shard by the raw value of `column`; each distinct value is its own shard. `column` must
     /// be a deterministic function of the primary key (typically the key itself, or e.g. a
     /// tenant id), otherwise a stale version of a row can win.
     /// </summary>
-    public record Identity (
-        string Column
-    ) : RteSharding {}
-    
+    public record Identity(string Column) : RteSharding { }
+
     /// <summary>
     /// No sharding: every write goes to a single shard.
     /// </summary>
-    public record Unsharded: RteSharding {}
-    
-    
-
-    
+    public record Unsharded : RteSharding { }
 }
 
-class FfiConverterTypeRteSharding : FfiConverterRustBuffer<RteSharding>{
+class FfiConverterTypeRteSharding : FfiConverterRustBuffer<RteSharding>
+{
     public static FfiConverterRustBuffer<RteSharding> INSTANCE = new FfiConverterTypeRteSharding();
 
-    public override RteSharding Read(BigEndianStream stream) {
+    public override RteSharding Read(BigEndianStream stream)
+    {
         var value = stream.ReadInt();
-        switch (value) {
+        switch (value)
+        {
             case 1:
                 return new RteSharding.Bucket(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
             case 2:
-                return new RteSharding.Identity(
-                    FfiConverterString.INSTANCE.Read(stream)
-                );
+                return new RteSharding.Identity(FfiConverterString.INSTANCE.Read(stream));
             case 3:
-                return new RteSharding.Unsharded(
-                );
+                return new RteSharding.Unsharded();
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRteSharding.Read()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeRteSharding.Read()",
+                        value
+                    )
+                );
         }
     }
 
-    public override int AllocationSize(RteSharding value) {
-        switch (value) {
+    public override int AllocationSize(RteSharding value)
+    {
+        switch (value)
+        {
             case RteSharding.Bucket variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Column)
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.NumBuckets);
             case RteSharding.Identity variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Column);
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.Column);
             case RteSharding.Unsharded variant_value:
                 return 4;
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRteSharding.AllocationSize()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeRteSharding.AllocationSize()",
+                        value
+                    )
+                );
         }
     }
 
-    public override void Write(RteSharding value, BigEndianStream stream) {
-        switch (value) {
+    public override void Write(RteSharding value, BigEndianStream stream)
+    {
+        switch (value)
+        {
             case RteSharding.Bucket variant_value:
                 stream.WriteInt(1);
                 FfiConverterString.INSTANCE.Write(variant_value.Column, stream);
@@ -10218,596 +11710,768 @@ class FfiConverterTypeRteSharding : FfiConverterRustBuffer<RteSharding>{
                 stream.WriteInt(3);
                 break;
             default:
-                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRteSharding.Write()", value));
+                throw new InternalException(
+                    String.Format(
+                        "invalid enum value '{0}' in FfiConverterTypeRteSharding.Write()",
+                        value
+                    )
+                );
         }
     }
 }
 
-
-
-
-
-
-class FfiConverterOptionalUInt8: FfiConverterRustBuffer<byte?> {
+class FfiConverterOptionalUInt8 : FfiConverterRustBuffer<byte?>
+{
     public static FfiConverterOptionalUInt8 INSTANCE = new FfiConverterOptionalUInt8();
 
-    public override byte? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override byte? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterUInt8.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(byte? value) {
-        if (value == null) {
+    public override int AllocationSize(byte? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterUInt8.INSTANCE.AllocationSize((byte)value);
         }
     }
 
-    public override void Write(byte? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(byte? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterUInt8.INSTANCE.Write((byte)value, stream);
         }
     }
 }
 
-
-
-
-class FfiConverterOptionalUInt32: FfiConverterRustBuffer<uint?> {
+class FfiConverterOptionalUInt32 : FfiConverterRustBuffer<uint?>
+{
     public static FfiConverterOptionalUInt32 INSTANCE = new FfiConverterOptionalUInt32();
 
-    public override uint? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override uint? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterUInt32.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(uint? value) {
-        if (value == null) {
+    public override int AllocationSize(uint? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterUInt32.INSTANCE.AllocationSize((uint)value);
         }
     }
 
-    public override void Write(uint? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(uint? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterUInt32.INSTANCE.Write((uint)value, stream);
         }
     }
 }
 
-
-
-
-class FfiConverterOptionalUInt64: FfiConverterRustBuffer<ulong?> {
+class FfiConverterOptionalUInt64 : FfiConverterRustBuffer<ulong?>
+{
     public static FfiConverterOptionalUInt64 INSTANCE = new FfiConverterOptionalUInt64();
 
-    public override ulong? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override ulong? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterUInt64.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(ulong? value) {
-        if (value == null) {
+    public override int AllocationSize(ulong? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterUInt64.INSTANCE.AllocationSize((ulong)value);
         }
     }
 
-    public override void Write(ulong? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(ulong? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterUInt64.INSTANCE.Write((ulong)value, stream);
         }
     }
 }
 
-
-
-
-class FfiConverterOptionalFloat: FfiConverterRustBuffer<float?> {
+class FfiConverterOptionalFloat : FfiConverterRustBuffer<float?>
+{
     public static FfiConverterOptionalFloat INSTANCE = new FfiConverterOptionalFloat();
 
-    public override float? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override float? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterFloat.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(float? value) {
-        if (value == null) {
+    public override int AllocationSize(float? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterFloat.INSTANCE.AllocationSize((float)value);
         }
     }
 
-    public override void Write(float? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(float? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterFloat.INSTANCE.Write((float)value, stream);
         }
     }
 }
 
-
-
-
-class FfiConverterOptionalBoolean: FfiConverterRustBuffer<bool?> {
+class FfiConverterOptionalBoolean : FfiConverterRustBuffer<bool?>
+{
     public static FfiConverterOptionalBoolean INSTANCE = new FfiConverterOptionalBoolean();
 
-    public override bool? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override bool? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterBoolean.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(bool? value) {
-        if (value == null) {
+    public override int AllocationSize(bool? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterBoolean.INSTANCE.AllocationSize((bool)value);
         }
     }
 
-    public override void Write(bool? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(bool? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterBoolean.INSTANCE.Write((bool)value, stream);
         }
     }
 }
 
-
-
-
-class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
+class FfiConverterOptionalString : FfiConverterRustBuffer<string?>
+{
     public static FfiConverterOptionalString INSTANCE = new FfiConverterOptionalString();
 
-    public override string? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override string? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterString.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(string? value) {
-        if (value == null) {
+    public override int AllocationSize(string? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterString.INSTANCE.AllocationSize((string)value);
         }
     }
 
-    public override void Write(string? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(string? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterString.INSTANCE.Write((string)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeEmbeddingRegistry : FfiConverterRustBuffer<EmbeddingRegistry?>
+{
+    public static FfiConverterOptionalTypeEmbeddingRegistry INSTANCE =
+        new FfiConverterOptionalTypeEmbeddingRegistry();
 
-
-
-class FfiConverterOptionalTypeEmbeddingRegistry: FfiConverterRustBuffer<EmbeddingRegistry?> {
-    public static FfiConverterOptionalTypeEmbeddingRegistry INSTANCE = new FfiConverterOptionalTypeEmbeddingRegistry();
-
-    public override EmbeddingRegistry? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override EmbeddingRegistry? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeEmbeddingRegistry.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(EmbeddingRegistry? value) {
-        if (value == null) {
+    public override int AllocationSize(EmbeddingRegistry? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
-            return 1 + FfiConverterTypeEmbeddingRegistry.INSTANCE.AllocationSize((EmbeddingRegistry)value);
+        }
+        else
+        {
+            return 1
+                + FfiConverterTypeEmbeddingRegistry.INSTANCE.AllocationSize(
+                    (EmbeddingRegistry)value
+                );
         }
     }
 
-    public override void Write(EmbeddingRegistry? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(EmbeddingRegistry? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeEmbeddingRegistry.INSTANCE.Write((EmbeddingRegistry)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeReranker : FfiConverterRustBuffer<Reranker?>
+{
+    public static FfiConverterOptionalTypeReranker INSTANCE =
+        new FfiConverterOptionalTypeReranker();
 
-
-
-class FfiConverterOptionalTypeReranker: FfiConverterRustBuffer<Reranker?> {
-    public static FfiConverterOptionalTypeReranker INSTANCE = new FfiConverterOptionalTypeReranker();
-
-    public override Reranker? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override Reranker? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeReranker.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(Reranker? value) {
-        if (value == null) {
+    public override int AllocationSize(Reranker? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeReranker.INSTANCE.AllocationSize((Reranker)value);
         }
     }
 
-    public override void Write(Reranker? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(Reranker? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeReranker.INSTANCE.Write((Reranker)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeClientConfig : FfiConverterRustBuffer<ClientConfig?>
+{
+    public static FfiConverterOptionalTypeClientConfig INSTANCE =
+        new FfiConverterOptionalTypeClientConfig();
 
-
-
-class FfiConverterOptionalTypeClientConfig: FfiConverterRustBuffer<ClientConfig?> {
-    public static FfiConverterOptionalTypeClientConfig INSTANCE = new FfiConverterOptionalTypeClientConfig();
-
-    public override ClientConfig? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override ClientConfig? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeClientConfig.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(ClientConfig? value) {
-        if (value == null) {
+    public override int AllocationSize(ClientConfig? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeClientConfig.INSTANCE.AllocationSize((ClientConfig)value);
         }
     }
 
-    public override void Write(ClientConfig? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(ClientConfig? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeClientConfig.INSTANCE.Write((ClientConfig)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeOAuthConfig : FfiConverterRustBuffer<OAuthConfig?>
+{
+    public static FfiConverterOptionalTypeOAuthConfig INSTANCE =
+        new FfiConverterOptionalTypeOAuthConfig();
 
-
-
-class FfiConverterOptionalTypeOAuthConfig: FfiConverterRustBuffer<OAuthConfig?> {
-    public static FfiConverterOptionalTypeOAuthConfig INSTANCE = new FfiConverterOptionalTypeOAuthConfig();
-
-    public override OAuthConfig? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override OAuthConfig? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeOAuthConfig.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(OAuthConfig? value) {
-        if (value == null) {
+    public override int AllocationSize(OAuthConfig? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeOAuthConfig.INSTANCE.AllocationSize((OAuthConfig)value);
         }
     }
 
-    public override void Write(OAuthConfig? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(OAuthConfig? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeOAuthConfig.INSTANCE.Write((OAuthConfig)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeRteStats : FfiConverterRustBuffer<RteStats?>
+{
+    public static FfiConverterOptionalTypeRteStats INSTANCE =
+        new FfiConverterOptionalTypeRteStats();
 
-
-
-class FfiConverterOptionalTypeRteStats: FfiConverterRustBuffer<RteStats?> {
-    public static FfiConverterOptionalTypeRteStats INSTANCE = new FfiConverterOptionalTypeRteStats();
-
-    public override RteStats? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override RteStats? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeRteStats.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(RteStats? value) {
-        if (value == null) {
+    public override int AllocationSize(RteStats? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeRteStats.INSTANCE.AllocationSize((RteStats)value);
         }
     }
 
-    public override void Write(RteStats? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(RteStats? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeRteStats.INSTANCE.Write((RteStats)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeRteWriteSpec : FfiConverterRustBuffer<RteWriteSpec?>
+{
+    public static FfiConverterOptionalTypeRteWriteSpec INSTANCE =
+        new FfiConverterOptionalTypeRteWriteSpec();
 
-
-
-class FfiConverterOptionalTypeRteWriteSpec: FfiConverterRustBuffer<RteWriteSpec?> {
-    public static FfiConverterOptionalTypeRteWriteSpec INSTANCE = new FfiConverterOptionalTypeRteWriteSpec();
-
-    public override RteWriteSpec? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override RteWriteSpec? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeRteWriteSpec.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(RteWriteSpec? value) {
-        if (value == null) {
+    public override int AllocationSize(RteWriteSpec? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeRteWriteSpec.INSTANCE.AllocationSize((RteWriteSpec)value);
         }
     }
 
-    public override void Write(RteWriteSpec? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(RteWriteSpec? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeRteWriteSpec.INSTANCE.Write((RteWriteSpec)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeTlsConfig : FfiConverterRustBuffer<TlsConfig?>
+{
+    public static FfiConverterOptionalTypeTlsConfig INSTANCE =
+        new FfiConverterOptionalTypeTlsConfig();
 
-
-
-class FfiConverterOptionalTypeTlsConfig: FfiConverterRustBuffer<TlsConfig?> {
-    public static FfiConverterOptionalTypeTlsConfig INSTANCE = new FfiConverterOptionalTypeTlsConfig();
-
-    public override TlsConfig? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override TlsConfig? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeTlsConfig.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(TlsConfig? value) {
-        if (value == null) {
+    public override int AllocationSize(TlsConfig? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeTlsConfig.INSTANCE.AllocationSize((TlsConfig)value);
         }
     }
 
-    public override void Write(TlsConfig? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(TlsConfig? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeTlsConfig.INSTANCE.Write((TlsConfig)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeDistanceType : FfiConverterRustBuffer<DistanceType?>
+{
+    public static FfiConverterOptionalTypeDistanceType INSTANCE =
+        new FfiConverterOptionalTypeDistanceType();
 
-
-
-class FfiConverterOptionalTypeDistanceType: FfiConverterRustBuffer<DistanceType?> {
-    public static FfiConverterOptionalTypeDistanceType INSTANCE = new FfiConverterOptionalTypeDistanceType();
-
-    public override DistanceType? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override DistanceType? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeDistanceType.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(DistanceType? value) {
-        if (value == null) {
+    public override int AllocationSize(DistanceType? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterTypeDistanceType.INSTANCE.AllocationSize((DistanceType)value);
         }
     }
 
-    public override void Write(DistanceType? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(DistanceType? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeDistanceType.INSTANCE.Write((DistanceType)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalTypeNormalizeMethod : FfiConverterRustBuffer<NormalizeMethod?>
+{
+    public static FfiConverterOptionalTypeNormalizeMethod INSTANCE =
+        new FfiConverterOptionalTypeNormalizeMethod();
 
-
-
-class FfiConverterOptionalTypeNormalizeMethod: FfiConverterRustBuffer<NormalizeMethod?> {
-    public static FfiConverterOptionalTypeNormalizeMethod INSTANCE = new FfiConverterOptionalTypeNormalizeMethod();
-
-    public override NormalizeMethod? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override NormalizeMethod? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterTypeNormalizeMethod.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(NormalizeMethod? value) {
-        if (value == null) {
+    public override int AllocationSize(NormalizeMethod? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
-            return 1 + FfiConverterTypeNormalizeMethod.INSTANCE.AllocationSize((NormalizeMethod)value);
+        }
+        else
+        {
+            return 1
+                + FfiConverterTypeNormalizeMethod.INSTANCE.AllocationSize((NormalizeMethod)value);
         }
     }
 
-    public override void Write(NormalizeMethod? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(NormalizeMethod? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterTypeNormalizeMethod.INSTANCE.Write((NormalizeMethod)value, stream);
         }
     }
 }
 
+class FfiConverterOptionalSequenceUInt16 : FfiConverterRustBuffer<ushort[]?>
+{
+    public static FfiConverterOptionalSequenceUInt16 INSTANCE =
+        new FfiConverterOptionalSequenceUInt16();
 
-
-
-class FfiConverterOptionalSequenceUInt16: FfiConverterRustBuffer<ushort[]?> {
-    public static FfiConverterOptionalSequenceUInt16 INSTANCE = new FfiConverterOptionalSequenceUInt16();
-
-    public override ushort[]? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override ushort[]? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterSequenceUInt16.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(ushort[]? value) {
-        if (value == null) {
+    public override int AllocationSize(ushort[]? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterSequenceUInt16.INSTANCE.AllocationSize((ushort[])value);
         }
     }
 
-    public override void Write(ushort[]? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(ushort[]? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterSequenceUInt16.INSTANCE.Write((ushort[])value, stream);
         }
     }
 }
 
+class FfiConverterOptionalSequenceString : FfiConverterRustBuffer<string[]?>
+{
+    public static FfiConverterOptionalSequenceString INSTANCE =
+        new FfiConverterOptionalSequenceString();
 
-
-
-class FfiConverterOptionalSequenceString: FfiConverterRustBuffer<string[]?> {
-    public static FfiConverterOptionalSequenceString INSTANCE = new FfiConverterOptionalSequenceString();
-
-    public override string[]? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override string[]? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterSequenceString.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(string[]? value) {
-        if (value == null) {
+    public override int AllocationSize(string[]? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
+        }
+        else
+        {
             return 1 + FfiConverterSequenceString.INSTANCE.AllocationSize((string[])value);
         }
     }
 
-    public override void Write(string[]? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(string[]? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
             FfiConverterSequenceString.INSTANCE.Write((string[])value, stream);
         }
     }
 }
 
+class FfiConverterOptionalSequenceTypeRteMemtableStats : FfiConverterRustBuffer<RteMemtableStats[]?>
+{
+    public static FfiConverterOptionalSequenceTypeRteMemtableStats INSTANCE =
+        new FfiConverterOptionalSequenceTypeRteMemtableStats();
 
-
-
-class FfiConverterOptionalSequenceTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats[]?> {
-    public static FfiConverterOptionalSequenceTypeRteMemtableStats INSTANCE = new FfiConverterOptionalSequenceTypeRteMemtableStats();
-
-    public override RteMemtableStats[]? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
+    public override RteMemtableStats[]? Read(BigEndianStream stream)
+    {
+        if (stream.ReadByte() == 0)
+        {
             return null;
         }
         return FfiConverterSequenceTypeRteMemtableStats.INSTANCE.Read(stream);
     }
 
-    public override int AllocationSize(RteMemtableStats[]? value) {
-        if (value == null) {
+    public override int AllocationSize(RteMemtableStats[]? value)
+    {
+        if (value == null)
+        {
             return 1;
-        } else {
-            return 1 + FfiConverterSequenceTypeRteMemtableStats.INSTANCE.AllocationSize((RteMemtableStats[])value);
+        }
+        else
+        {
+            return 1
+                + FfiConverterSequenceTypeRteMemtableStats.INSTANCE.AllocationSize(
+                    (RteMemtableStats[])value
+                );
         }
     }
 
-    public override void Write(RteMemtableStats[]? value, BigEndianStream stream) {
-        if (value == null) {
+    public override void Write(RteMemtableStats[]? value, BigEndianStream stream)
+    {
+        if (value == null)
+        {
             stream.WriteByte(0);
-        } else {
+        }
+        else
+        {
             stream.WriteByte(1);
-            FfiConverterSequenceTypeRteMemtableStats.INSTANCE.Write((RteMemtableStats[])value, stream);
+            FfiConverterSequenceTypeRteMemtableStats.INSTANCE.Write(
+                (RteMemtableStats[])value,
+                stream
+            );
         }
     }
 }
 
-
-
-
-class FfiConverterSequenceUInt16: FfiConverterRustBuffer<ushort[]> {
+class FfiConverterSequenceUInt16 : FfiConverterRustBuffer<ushort[]>
+{
     public static FfiConverterSequenceUInt16 INSTANCE = new FfiConverterSequenceUInt16();
 
-    public override ushort[]  Read(BigEndianStream stream) {
+    public override ushort[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new ushort[length];
         var readFn = FfiConverterUInt16.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(ushort[]  value) {
+    public override int AllocationSize(ushort[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -10816,9 +12480,11 @@ class FfiConverterSequenceUInt16: FfiConverterRustBuffer<ushort[]> {
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(ushort[] value, BigEndianStream stream) {
+    public override void Write(ushort[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -10829,31 +12495,34 @@ class FfiConverterSequenceUInt16: FfiConverterRustBuffer<ushort[]> {
     }
 }
 
-
-
-
-class FfiConverterSequenceFloat: FfiConverterRustBuffer<float[]> {
+class FfiConverterSequenceFloat : FfiConverterRustBuffer<float[]>
+{
     public static FfiConverterSequenceFloat INSTANCE = new FfiConverterSequenceFloat();
 
-    public override float[]  Read(BigEndianStream stream) {
+    public override float[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new float[length];
         var readFn = FfiConverterFloat.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(float[]  value) {
+    public override int AllocationSize(float[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -10862,9 +12531,11 @@ class FfiConverterSequenceFloat: FfiConverterRustBuffer<float[]> {
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(float[] value, BigEndianStream stream) {
+    public override void Write(float[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -10875,31 +12546,34 @@ class FfiConverterSequenceFloat: FfiConverterRustBuffer<float[]> {
     }
 }
 
-
-
-
-class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
+class FfiConverterSequenceString : FfiConverterRustBuffer<string[]>
+{
     public static FfiConverterSequenceString INSTANCE = new FfiConverterSequenceString();
 
-    public override string[]  Read(BigEndianStream stream) {
+    public override string[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new string[length];
         var readFn = FfiConverterString.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(string[]  value) {
+    public override int AllocationSize(string[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -10908,9 +12582,11 @@ class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(string[] value, BigEndianStream stream) {
+    public override void Write(string[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -10921,31 +12597,35 @@ class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
     }
 }
 
+class FfiConverterSequenceTypeColumnUpdate : FfiConverterRustBuffer<ColumnUpdate[]>
+{
+    public static FfiConverterSequenceTypeColumnUpdate INSTANCE =
+        new FfiConverterSequenceTypeColumnUpdate();
 
-
-
-class FfiConverterSequenceTypeColumnUpdate: FfiConverterRustBuffer<ColumnUpdate[]> {
-    public static FfiConverterSequenceTypeColumnUpdate INSTANCE = new FfiConverterSequenceTypeColumnUpdate();
-
-    public override ColumnUpdate[]  Read(BigEndianStream stream) {
+    public override ColumnUpdate[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new ColumnUpdate[length];
         var readFn = FfiConverterTypeColumnUpdate.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(ColumnUpdate[]  value) {
+    public override int AllocationSize(ColumnUpdate[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -10954,9 +12634,11 @@ class FfiConverterSequenceTypeColumnUpdate: FfiConverterRustBuffer<ColumnUpdate[
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(ColumnUpdate[] value, BigEndianStream stream) {
+    public override void Write(ColumnUpdate[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -10967,31 +12649,35 @@ class FfiConverterSequenceTypeColumnUpdate: FfiConverterRustBuffer<ColumnUpdate[
     }
 }
 
+class FfiConverterSequenceTypeEmbeddingColumn : FfiConverterRustBuffer<EmbeddingColumn[]>
+{
+    public static FfiConverterSequenceTypeEmbeddingColumn INSTANCE =
+        new FfiConverterSequenceTypeEmbeddingColumn();
 
-
-
-class FfiConverterSequenceTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingColumn[]> {
-    public static FfiConverterSequenceTypeEmbeddingColumn INSTANCE = new FfiConverterSequenceTypeEmbeddingColumn();
-
-    public override EmbeddingColumn[]  Read(BigEndianStream stream) {
+    public override EmbeddingColumn[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new EmbeddingColumn[length];
         var readFn = FfiConverterTypeEmbeddingColumn.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(EmbeddingColumn[]  value) {
+    public override int AllocationSize(EmbeddingColumn[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11000,9 +12686,11 @@ class FfiConverterSequenceTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingC
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(EmbeddingColumn[] value, BigEndianStream stream) {
+    public override void Write(EmbeddingColumn[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11013,31 +12701,35 @@ class FfiConverterSequenceTypeEmbeddingColumn: FfiConverterRustBuffer<EmbeddingC
     }
 }
 
+class FfiConverterSequenceTypeIndexInfo : FfiConverterRustBuffer<IndexInfo[]>
+{
+    public static FfiConverterSequenceTypeIndexInfo INSTANCE =
+        new FfiConverterSequenceTypeIndexInfo();
 
-
-
-class FfiConverterSequenceTypeIndexInfo: FfiConverterRustBuffer<IndexInfo[]> {
-    public static FfiConverterSequenceTypeIndexInfo INSTANCE = new FfiConverterSequenceTypeIndexInfo();
-
-    public override IndexInfo[]  Read(BigEndianStream stream) {
+    public override IndexInfo[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new IndexInfo[length];
         var readFn = FfiConverterTypeIndexInfo.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(IndexInfo[]  value) {
+    public override int AllocationSize(IndexInfo[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11046,9 +12738,11 @@ class FfiConverterSequenceTypeIndexInfo: FfiConverterRustBuffer<IndexInfo[]> {
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(IndexInfo[] value, BigEndianStream stream) {
+    public override void Write(IndexInfo[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11059,31 +12753,35 @@ class FfiConverterSequenceTypeIndexInfo: FfiConverterRustBuffer<IndexInfo[]> {
     }
 }
 
+class FfiConverterSequenceTypeRerankCandidate : FfiConverterRustBuffer<RerankCandidate[]>
+{
+    public static FfiConverterSequenceTypeRerankCandidate INSTANCE =
+        new FfiConverterSequenceTypeRerankCandidate();
 
-
-
-class FfiConverterSequenceTypeRerankCandidate: FfiConverterRustBuffer<RerankCandidate[]> {
-    public static FfiConverterSequenceTypeRerankCandidate INSTANCE = new FfiConverterSequenceTypeRerankCandidate();
-
-    public override RerankCandidate[]  Read(BigEndianStream stream) {
+    public override RerankCandidate[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new RerankCandidate[length];
         var readFn = FfiConverterTypeRerankCandidate.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(RerankCandidate[]  value) {
+    public override int AllocationSize(RerankCandidate[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11092,9 +12790,11 @@ class FfiConverterSequenceTypeRerankCandidate: FfiConverterRustBuffer<RerankCand
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(RerankCandidate[] value, BigEndianStream stream) {
+    public override void Write(RerankCandidate[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11105,31 +12805,35 @@ class FfiConverterSequenceTypeRerankCandidate: FfiConverterRustBuffer<RerankCand
     }
 }
 
+class FfiConverterSequenceTypeRteMemtableStats : FfiConverterRustBuffer<RteMemtableStats[]>
+{
+    public static FfiConverterSequenceTypeRteMemtableStats INSTANCE =
+        new FfiConverterSequenceTypeRteMemtableStats();
 
-
-
-class FfiConverterSequenceTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtableStats[]> {
-    public static FfiConverterSequenceTypeRteMemtableStats INSTANCE = new FfiConverterSequenceTypeRteMemtableStats();
-
-    public override RteMemtableStats[]  Read(BigEndianStream stream) {
+    public override RteMemtableStats[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new RteMemtableStats[length];
         var readFn = FfiConverterTypeRteMemtableStats.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(RteMemtableStats[]  value) {
+    public override int AllocationSize(RteMemtableStats[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11138,9 +12842,11 @@ class FfiConverterSequenceTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtab
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(RteMemtableStats[] value, BigEndianStream stream) {
+    public override void Write(RteMemtableStats[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11151,31 +12857,35 @@ class FfiConverterSequenceTypeRteMemtableStats: FfiConverterRustBuffer<RteMemtab
     }
 }
 
+class FfiConverterSequenceTypeRteSsTableStats : FfiConverterRustBuffer<RteSsTableStats[]>
+{
+    public static FfiConverterSequenceTypeRteSsTableStats INSTANCE =
+        new FfiConverterSequenceTypeRteSsTableStats();
 
-
-
-class FfiConverterSequenceTypeRteSsTableStats: FfiConverterRustBuffer<RteSsTableStats[]> {
-    public static FfiConverterSequenceTypeRteSsTableStats INSTANCE = new FfiConverterSequenceTypeRteSsTableStats();
-
-    public override RteSsTableStats[]  Read(BigEndianStream stream) {
+    public override RteSsTableStats[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new RteSsTableStats[length];
         var readFn = FfiConverterTypeRteSsTableStats.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(RteSsTableStats[]  value) {
+    public override int AllocationSize(RteSsTableStats[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11184,9 +12894,11 @@ class FfiConverterSequenceTypeRteSsTableStats: FfiConverterRustBuffer<RteSsTable
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(RteSsTableStats[] value, BigEndianStream stream) {
+    public override void Write(RteSsTableStats[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11197,31 +12909,35 @@ class FfiConverterSequenceTypeRteSsTableStats: FfiConverterRustBuffer<RteSsTable
     }
 }
 
+class FfiConverterSequenceTypeRteTableShardStats : FfiConverterRustBuffer<RteTableShardStats[]>
+{
+    public static FfiConverterSequenceTypeRteTableShardStats INSTANCE =
+        new FfiConverterSequenceTypeRteTableShardStats();
 
-
-
-class FfiConverterSequenceTypeRteTableShardStats: FfiConverterRustBuffer<RteTableShardStats[]> {
-    public static FfiConverterSequenceTypeRteTableShardStats INSTANCE = new FfiConverterSequenceTypeRteTableShardStats();
-
-    public override RteTableShardStats[]  Read(BigEndianStream stream) {
+    public override RteTableShardStats[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new RteTableShardStats[length];
         var readFn = FfiConverterTypeRteTableShardStats.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(RteTableShardStats[]  value) {
+    public override int AllocationSize(RteTableShardStats[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11230,9 +12946,11 @@ class FfiConverterSequenceTypeRteTableShardStats: FfiConverterRustBuffer<RteTabl
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(RteTableShardStats[] value, BigEndianStream stream) {
+    public override void Write(RteTableShardStats[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11243,31 +12961,35 @@ class FfiConverterSequenceTypeRteTableShardStats: FfiConverterRustBuffer<RteTabl
     }
 }
 
+class FfiConverterSequenceTypeSchemaField : FfiConverterRustBuffer<SchemaField[]>
+{
+    public static FfiConverterSequenceTypeSchemaField INSTANCE =
+        new FfiConverterSequenceTypeSchemaField();
 
-
-
-class FfiConverterSequenceTypeSchemaField: FfiConverterRustBuffer<SchemaField[]> {
-    public static FfiConverterSequenceTypeSchemaField INSTANCE = new FfiConverterSequenceTypeSchemaField();
-
-    public override SchemaField[]  Read(BigEndianStream stream) {
+    public override SchemaField[] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new SchemaField[length];
         var readFn = FfiConverterTypeSchemaField.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(SchemaField[]  value) {
+    public override int AllocationSize(SchemaField[] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11276,9 +12998,11 @@ class FfiConverterSequenceTypeSchemaField: FfiConverterRustBuffer<SchemaField[]>
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(SchemaField[] value, BigEndianStream stream) {
+    public override void Write(SchemaField[] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11289,31 +13013,35 @@ class FfiConverterSequenceTypeSchemaField: FfiConverterRustBuffer<SchemaField[]>
     }
 }
 
+class FfiConverterSequenceSequenceFloat : FfiConverterRustBuffer<float[][]>
+{
+    public static FfiConverterSequenceSequenceFloat INSTANCE =
+        new FfiConverterSequenceSequenceFloat();
 
-
-
-class FfiConverterSequenceSequenceFloat: FfiConverterRustBuffer<float[][]> {
-    public static FfiConverterSequenceSequenceFloat INSTANCE = new FfiConverterSequenceSequenceFloat();
-
-    public override float[][]  Read(BigEndianStream stream) {
+    public override float[][] Read(BigEndianStream stream)
+    {
         var length = stream.ReadInt();
-        if (length == 0) {
+        if (length == 0)
+        {
             return [];
         }
 
         var result = new float[length][];
         var readFn = FfiConverterSequenceFloat.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
+        for (int i = 0; i < length; i++)
+        {
             result[i] = readFn(stream);
         }
         return result;
     }
 
-    public override int AllocationSize(float[][]  value) {
+    public override int AllocationSize(float[][] value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
@@ -11322,9 +13050,11 @@ class FfiConverterSequenceSequenceFloat: FfiConverterRustBuffer<float[][]> {
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(float[][] value, BigEndianStream stream) {
+    public override void Write(float[][] value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11335,18 +13065,19 @@ class FfiConverterSequenceSequenceFloat: FfiConverterRustBuffer<float[][]> {
     }
 }
 
+class FfiConverterDictionaryStringString : FfiConverterRustBuffer<Dictionary<string, string>>
+{
+    public static FfiConverterDictionaryStringString INSTANCE =
+        new FfiConverterDictionaryStringString();
 
-
-
-class FfiConverterDictionaryStringString: FfiConverterRustBuffer<Dictionary<string, string>> {
-    public static FfiConverterDictionaryStringString INSTANCE = new FfiConverterDictionaryStringString();
-
-    public override Dictionary<string, string> Read(BigEndianStream stream) {
+    public override Dictionary<string, string> Read(BigEndianStream stream)
+    {
         var len = stream.ReadInt();
         var result = new Dictionary<string, string>(len);
         var readerKey = FfiConverterString.INSTANCE.Read;
         var readerValue = FfiConverterString.INSTANCE.Read;
-        for (int i = 0; i < len; i++) {
+        for (int i = 0; i < len; i++)
+        {
             var key = readerKey(stream);
             var value = readerValue(stream);
             result[key] = value;
@@ -11355,23 +13086,29 @@ class FfiConverterDictionaryStringString: FfiConverterRustBuffer<Dictionary<stri
         return result;
     }
 
-    public override int AllocationSize(Dictionary<string, string> value) {
+    public override int AllocationSize(Dictionary<string, string> value)
+    {
         var sizeForLength = 4;
 
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             return sizeForLength;
         }
 
         var allocationKeySizeFn = FfiConverterString.INSTANCE.AllocationSize;
         var allocationKValueSizeFn = FfiConverterString.INSTANCE.AllocationSize;
-        var sizeForItems = value.Sum(item => allocationKeySizeFn(item.Key) + allocationKValueSizeFn(item.Value));
+        var sizeForItems = value.Sum(item =>
+            allocationKeySizeFn(item.Key) + allocationKValueSizeFn(item.Value)
+        );
         return sizeForLength + sizeForItems;
     }
 
-    public override void Write(Dictionary<string, string> value, BigEndianStream stream) {
+    public override void Write(Dictionary<string, string> value, BigEndianStream stream)
+    {
         // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
+        if (value == null)
+        {
             stream.WriteInt(0);
             return;
         }
@@ -11379,21 +13116,19 @@ class FfiConverterDictionaryStringString: FfiConverterRustBuffer<Dictionary<stri
         stream.WriteInt(value.Count);
         var writerKey = FfiConverterString.INSTANCE.Write;
         var writerValue = FfiConverterString.INSTANCE.Write;
-        foreach (var item in value) {
+        foreach (var item in value)
+        {
             writerKey(item.Key, stream);
             writerValue(item.Value, stream);
         }
     }
 }
 
-
-
-
-
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 delegate void UniFfiFutureCallback(ulong continuationHandle, byte pollResult);
 
-internal sealed class UniffiForeignFutureHandle : System.IDisposable {
+internal sealed class UniffiForeignFutureHandle : System.IDisposable
+{
     internal CancellationTokenSource Cts { get; } = new CancellationTokenSource();
 #if NET9_0_OR_GREATER
     private readonly Lock _lock = new Lock();
@@ -11401,34 +13136,50 @@ internal sealed class UniffiForeignFutureHandle : System.IDisposable {
     private readonly object _lock = new object();
 #endif
 
-    internal void MarkDropped() {
-        lock (_lock) {
-            if (!_callbackInvoked) { Cts.Cancel(); }
+    internal void MarkDropped()
+    {
+        lock (_lock)
+        {
+            if (!_callbackInvoked)
+            {
+                Cts.Cancel();
+            }
         }
     }
 
     private bool _callbackInvoked = false;
 
-    internal void InvokeCallbackOnce(Action invoke) {
+    internal void InvokeCallbackOnce(Action invoke)
+    {
         bool shouldInvoke;
-        lock (_lock) {
+        lock (_lock)
+        {
             shouldInvoke = !_callbackInvoked;
-            if (shouldInvoke) _callbackInvoked = true;
+            if (shouldInvoke)
+                _callbackInvoked = true;
         }
-        if (shouldInvoke) invoke();
+        if (shouldInvoke)
+            invoke();
     }
 
     // Dispose() is called exactly once — from the worker's finally (Task.Run path) or from the
     // synchronous early-return path — always after InvokeCallbackOnce has set _callbackInvoked = true.
-    public void Dispose() { Cts.Dispose(); }
+    public void Dispose()
+    {
+        Cts.Dispose();
+    }
 }
 
-internal static class _UniFFIAsync {
+internal static class _UniFFIAsync
+{
     internal const byte UNIFFI_RUST_FUTURE_POLL_READY = 0;
+
     // internal const byte UNIFFI_RUST_FUTURE_POLL_MAYBE_READY = 1;
 
-    internal static ConcurrentHandleMap<TaskCompletionSource<byte>> _async_handle_map = new ConcurrentHandleMap<TaskCompletionSource<byte>>();
-    public static ConcurrentHandleMap<UniffiForeignFutureHandle> _foreign_futures_map = new ConcurrentHandleMap<UniffiForeignFutureHandle>();
+    internal static ConcurrentHandleMap<TaskCompletionSource<byte>> _async_handle_map =
+        new ConcurrentHandleMap<TaskCompletionSource<byte>>();
+    public static ConcurrentHandleMap<UniffiForeignFutureHandle> _foreign_futures_map =
+        new ConcurrentHandleMap<UniffiForeignFutureHandle>();
 
     // FFI type for Rust future continuations
     internal class UniffiRustFutureContinuationCallback
@@ -11451,7 +13202,11 @@ internal static class _UniFFIAsync {
 
         public static void Callback(ulong handle)
         {
-            if (_foreign_futures_map.Remove(handle, out UniffiForeignFutureHandle? futureHandle) && futureHandle is not null) {
+            if (
+                _foreign_futures_map.Remove(handle, out UniffiForeignFutureHandle? futureHandle)
+                && futureHandle is not null
+            )
+            {
                 futureHandle.MarkDropped();
             }
         }
@@ -11466,13 +13221,16 @@ internal static class _UniFFIAsync {
         byte pollResult;
         do
         {
-            var tcs = new TaskCompletionSource<byte>(TaskCreationOptions.RunContinuationsAsynchronously);
-            IntPtr callback = Marshal.GetFunctionPointerForDelegate(UniffiRustFutureContinuationCallback.callback);
+            var tcs = new TaskCompletionSource<byte>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            IntPtr callback = Marshal.GetFunctionPointerForDelegate(
+                UniffiRustFutureContinuationCallback.callback
+            );
             ulong mapEntry = _async_handle_map.Insert(tcs);
             pollFunc(rustFuture, callback, mapEntry);
             pollResult = await tcs.Task;
-        }
-        while(pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
+        } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
     }
 
     public static async Task<T> UniffiRustCallAsync<T, F, E>(
@@ -11482,11 +13240,16 @@ internal static class _UniFFIAsync {
         Action<ulong> freeFunc,
         Func<F, T> liftFunc,
         CallStatusErrorHandler<E> errorHandler
-    ) where E : System.Exception
+    )
+        where E : System.Exception
     {
-        try {
+        try
+        {
             await PollFuture(rustFuture, pollFunc);
-            var result = _UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status));
+            var result = _UniffiHelpers.RustCallWithError(
+                errorHandler,
+                (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status)
+            );
             return liftFunc(result);
         }
         finally
@@ -11501,12 +13264,16 @@ internal static class _UniFFIAsync {
         CompleteActionDelegate completeFunc,
         Action<ulong> freeFunc,
         CallStatusErrorHandler<E> errorHandler
-    ) where E : System.Exception
+    )
+        where E : System.Exception
     {
-         try {
+        try
+        {
             await PollFuture(rustFuture, pollFunc);
-            _UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status));
-
+            _UniffiHelpers.RustCallWithError(
+                errorHandler,
+                (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status)
+            );
         }
         finally
         {
@@ -11515,7 +13282,8 @@ internal static class _UniFFIAsync {
     }
 }
 #pragma warning restore 8625
-internal static class LancedbMethods {
+internal static class LancedbMethods
+{
     /// <summary>
     /// Opens a connection to a LanceDB database at `uri`.
     ///
@@ -11524,25 +13292,30 @@ internal static class LancedbMethods {
     /// database URI.
     /// </summary>
     /// <exception cref="Exception"></exception>
-   public static async Task<Connection> Connect(string @uri) 
-   {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        _UniFFILib.uniffi_lancedb_uniffi_fn_func_connect(FfiConverterString.INSTANCE.Lower(@uri)),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeConnection.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
-   }
+    public static async Task<Connection> Connect(string @uri)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            _UniFFILib.uniffi_lancedb_uniffi_fn_func_connect(
+                FfiConverterString.INSTANCE.Lower(@uri)
+            ),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeConnection.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
+    }
+
     /// <summary>
     /// Opens a connection to a LanceDB database at `uri` using custom options: API key,
     /// region, host overrides, and OAuth config for LanceDB Cloud/Enterprise; storage and
@@ -11550,36 +13323,45 @@ internal static class LancedbMethods {
     /// (timeouts, retries, TLS) for remote connections. See [`ConnectOptions`].
     /// </summary>
     /// <exception cref="Exception"></exception>
-   public static async Task<Connection> ConnectWithOptions(string @uri, ConnectOptions @options) 
-   {
-    return await _UniFFIAsync.UniffiRustCallAsync(
-        // Get rust future
-        _UniFFILib.uniffi_lancedb_uniffi_fn_func_connect_with_options(FfiConverterString.INSTANCE.Lower(@uri), FfiConverterTypeConnectOptions.INSTANCE.Lower(@options)),
-        // Poll
-        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
-        // Complete
-        (ulong future, ref UniffiRustCallStatus status) => {
-            return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
-        },
-        // Free
-        (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
-        // Lift
-        (result) => FfiConverterTypeConnection.INSTANCE.Lift(result),
-        // Error
-        FfiConverterTypeError.INSTANCE
-    );
-   }
+    public static async Task<Connection> ConnectWithOptions(string @uri, ConnectOptions @options)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            _UniFFILib.uniffi_lancedb_uniffi_fn_func_connect_with_options(
+                FfiConverterString.INSTANCE.Lower(@uri),
+                FfiConverterTypeConnectOptions.INSTANCE.Lower(@options)
+            ),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_u64(future, continuation, data),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_u64(future, ref status);
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_u64(future),
+            // Lift
+            (result) => FfiConverterTypeConnection.INSTANCE.Lift(result),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
+    }
+
     /// <summary>
     /// Builds [`MergeInsertOptions`] for an upsert on `on` (an empty list defaults to the table's
     /// unenforced primary key on a MemWAL table).
     /// </summary>
-    public static MergeInsertOptions MergeInsertUpsertOptions(string[] @on) {
+    public static MergeInsertOptions MergeInsertUpsertOptions(string[] @on)
+    {
         return FfiConverterTypeMergeInsertOptions.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_lancedb_uniffi_fn_func_merge_insert_upsert_options(FfiConverterSequenceString.INSTANCE.Lower(@on), ref _status)
-));
+            _UniffiHelpers.RustCall(
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_lancedb_uniffi_fn_func_merge_insert_upsert_options(
+                        FfiConverterSequenceString.INSTANCE.Lower(@on),
+                        ref _status
+                    )
+            )
+        );
     }
-
-
 }
-
