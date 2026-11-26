@@ -339,8 +339,6 @@ impl From<ClientConfig> for lancedb::remote::ClientConfig {
             max_request_duration: config
                 .max_request_duration_millis
                 .map(std::time::Duration::from_millis),
-
-            // New in lancedb 0.41; not exposed by these bindings yet.
             blob_request_concurrency: None,
         }
     }
