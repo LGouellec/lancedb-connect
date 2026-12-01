@@ -64,6 +64,7 @@ a finished production connector.
 | `lancedb.table.auto.create` | `true` | Auto-create a missing destination table, inferring its schema from the first record. |
 | `lancedb.vector.field` | `vector` | Name of the record field holding the embedding vector. |
 | `lancedb.vector.dimension` | *(inferred)* | Fixed vector dimension; only needed if a table is auto-created and the first record's vector could be null/empty. |
+| `lancedb.allow.no.vector.field` | `false` | Accept records whose vector field is missing or null (e.g. the embedding is backfilled later by a feature-engineering job); they are written with a null vector. When `false`, such a record fails the task. If the first record of an auto-created table has no vector, the vector column is sized from `lancedb.vector.dimension`, or left out until a record carries one (with `lancedb.schema.evolution=add`) or the backfill job adds it. Ignored when `lancedb.embedding.provider` is set. |
 | `lancedb.batch.size` | `1000` | Max rows per `Table.add()` (or, with RTE, `Table.mergeInsert()`) call; each `put()` batch is chunked into groups of at most this size, per destination table (and per shard with RTE). |
 | `lancedb.connect.timeout.ms` | `30000` | Timeout for opening the LanceDB connection; also bounds the async Bedrock provider registration (see below). |
 | `lancedb.request.timeout.ms` | `60000` | Timeout for a single LanceDB operation (open/create table, insert). |

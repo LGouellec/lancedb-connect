@@ -81,6 +81,82 @@ class LanceDbSinkTaskIntegrationTest {
     }
 
     @Test
+    void rejectsRecordWithoutVectorByDefault(@TempDir Path dbDir) {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            org.apache.kafka.connect.errors.DataException e = org.junit.jupiter.api.Assertions.assertThrows(
+                    org.apache.kafka.connect.errors.DataException.class,
+                    () -> task.put(List.of(record("items", 0, Map.of("id", 1, "title", "no vector yet")))));
+            assertTrue(e.getMessage().contains(LanceDbSinkConnectorConfig.ALLOW_NO_VECTOR_FIELD_CONFIG));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void writesNullVectorsWhenAllowedAndAddsTheColumnOnceVectorsArrive(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.ALLOW_NO_VECTOR_FIELD_CONFIG, "true");
+        props.put(LanceDbSinkConnectorConfig.SCHEMA_EVOLUTION_CONFIG, "add");
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            // No vector and no configured dimension: the table is created without a vector column.
+            task.put(List.of(record("items", 0, Map.of("id", 1, "title", "no vector yet"))));
+            try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                    Table table = await(connection.openTable("items"))) {
+                assertEquals(
+                        List.of("id", "title"),
+                        await(table.schema()).stream().map(com.lancedb.uniffi.SchemaField::name).sorted().toList());
+            }
+
+            // A later record carries a vector: schema evolution adds the column.
+            task.put(List.of(record("items", 1, Map.of("id", 2, "title", "with vector", "vector", List.of(0.1, 0.2)))));
+            // And a record without one still goes through, with a null vector.
+            task.put(List.of(record("items", 2, Map.of("id", 3, "title", "no vector again"))));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertEquals(3L, await(table.countRows()));
+            assertTrue(await(table.schema()).stream().anyMatch(f -> f.name().equals("vector")));
+        }
+    }
+
+    @Test
+    void createsVectorColumnFromConfiguredDimensionWhenFirstRecordHasNone(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.ALLOW_NO_VECTOR_FIELD_CONFIG, "true");
+        props.put(LanceDbSinkConnectorConfig.VECTOR_DIMENSION_CONFIG, "2");
+
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            task.put(List.of(
+                    record("items", 0, Map.of("id", 1, "title", "no vector yet")),
+                    record("items", 1, Map.of("id", 2, "title", "with vector", "vector", List.of(0.1, 0.2)))));
+        } finally {
+            task.stop();
+        }
+
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertEquals(2L, await(table.countRows()));
+            List<String> nearest = await(table.vectorSearch(new float[] {0.1f, 0.2f}));
+            assertTrue(nearest.get(0).contains("with vector"));
+        }
+    }
+
+    @Test
     void routesRecordsToTablesNamedAfterTheirTopic(@TempDir Path dbDir) throws Exception {
         Map<String, String> props = new HashMap<>();
         props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
@@ -410,8 +486,11 @@ class LanceDbSinkTaskIntegrationTest {
         for (long id = 0; id < 30; id++) {
             records.add(record("items", id, Map.of("id", id, "name", "n" + id)));
         }
+        Map<String, String> props = rteProps(dbDir);
+        // The pre-created table has no vector column, so the records carry none.
+        props.put(LanceDbSinkConnectorConfig.ALLOW_NO_VECTOR_FIELD_CONFIG, "true");
         LanceDbSinkTask task = new LanceDbSinkTask();
-        task.start(rteProps(dbDir));
+        task.start(props);
         try {
             task.put(records);
         } finally {

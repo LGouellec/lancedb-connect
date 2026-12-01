@@ -4,17 +4,18 @@ A local stack for trying the LanceDB sink connector end to end:
 
 - **`kafka`**: a single-node KRaft broker (`apache/kafka:4.1.0`). Containers reach it at
   `kafka:9092`; host clients at `localhost:9094`.
-- **`connect`**: a Kafka Connect distributed worker (Kafka 4.1.0 on JDK 25) with the connector
-  installed, REST API at `http://localhost:8083`. LanceDB tables are written to `/data/lancedb`,
+- **`connect`**: a Kafka Connect distributed worker (Confluent's `cp-kafka-connect-base` 8.1,
+  i.e. Kafka 4.1, running on JDK 25) with the connector installed, REST API at
+  `http://localhost:8083`. LanceDB tables are written to `/data/lancedb`,
   bind-mounted to `./lancedb-data` so you can open them from the host.
 
-The `connect` image is built from source by `Dockerfile`. It doesn't use a stock Connect image
-for two reasons:
+The `connect` image is Confluent's free `confluentinc/cp-kafka-connect-base` image (Confluent
+Community License) with two additions, built by `Dockerfile`:
 
-- `lancedb-uniffi` uses the Panama FFM API, so the worker needs JDK 22+. The `apache/kafka` and
-  Confluent images ship JDK 17 or 21.
-- The native library has to be compiled for Linux. A plugin bundle built on macOS only contains
-  a `.dylib`.
+- A JDK 25 the worker runs on (`JAVA_HOME`). `lancedb-uniffi` uses the Panama FFM API, so it
+  needs JDK 22+, and the Confluent image ships JDK 21.
+- The connector plugin, in `/usr/share/confluent-hub-components`, and its native library,
+  compiled for Linux (a plugin bundle built on macOS only contains a `.dylib`).
 
 The build compiles the `lancedb-uniffi` Rust crate in release mode and installs
 `uniffi-bindgen-java`. It then runs this project's `./gradlew assemble` against that library.
@@ -139,11 +140,46 @@ To upsert through the real-time engine on the cluster, add the `lancedb.rte.*` s
 `connectors/lancedb-sink-rte.json` to this config. On a cluster you can leave out
 `lancedb.rte.flush.interval.ms` (or set it to `0`) to let the cluster decide when to flush.
 
+## Worker configuration (`CONNECT_*` variables)
+
+The image is a Confluent Connect image, so the worker is configured with `CONNECT_*` environment
+variables: the name is lowercased after dropping `CONNECT_`, then `___` becomes `-`, `__`
+becomes `_`, and `_` becomes `.`:
+
+| Variable | Worker property |
+|---|---|
+| `CONNECT_BOOTSTRAP_SERVERS` | `bootstrap.servers` |
+| `CONNECT_SASL_JAAS_CONFIG` | `sasl.jaas.config` |
+| `CONNECT_CONSUMER_SECURITY_PROTOCOL` | `consumer.security.protocol` |
+| `CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR` | `config.storage.replication.factor` |
+
+The image refuses to start without `CONNECT_BOOTSTRAP_SERVERS`, `CONNECT_GROUP_ID`,
+`CONNECT_CONFIG_STORAGE_TOPIC`, `CONNECT_OFFSET_STORAGE_TOPIC`, `CONNECT_STATUS_STORAGE_TOPIC`,
+`CONNECT_KEY_CONVERTER`, `CONNECT_VALUE_CONVERTER` and `CONNECT_REST_ADVERTISED_HOST_NAME`
+(`docker-compose.yml` sets them all). Logging uses Confluent's `CONNECT_LOG4J_*` variables.
+The image also enables the `env` config provider, so connector configs can read worker
+environment variables (`${env:OPENAI_API_KEY}`). Keep `/usr/share/confluent-hub-components`
+in `CONNECT_PLUGIN_PATH` if you set it, or the worker won't find the LanceDB connector.
+
+The worker runs as the image's non-root `appuser` (uid 1000). On Linux Docker Engine, make
+`./lancedb-data` writable by that uid before `docker compose up` (Docker Desktop and Podman
+handle the bind mount's ownership themselves).
+
+As with any Kafka Connect worker, the sink tasks' consumers don't inherit the worker's client
+settings: a secured cluster needs the `CONNECT_CONSUMER_*` variants as well (and
+`CONNECT_PRODUCER_*`/`CONNECT_ADMIN_*` for a dead letter queue).
+`docker-compose-confluent-cloud.yml` is a complete example for Confluent Cloud:
+
+```sh
+export CC_KAFKA=pkc-xxxxx.region.provider.confluent.cloud:9092 CC_USER=<api-key> CC_KEY=<api-secret>
+docker compose -f docker-compose-confluent-cloud.yml up -d --build --wait
+```
+
 ## Files
 
-- `Dockerfile`: multi-stage build (Rust + JDK builder, then a JDK 25 JRE runtime with the Kafka
-  distribution). Its build context is the repository root, and the root `.dockerignore` keeps
-  host build outputs out of that context.
-- `connect-distributed.properties`: the worker config baked into the image.
+- `Dockerfile`: multi-stage build (Rust + JDK builder, then `cp-kafka-connect-base` plus a JDK
+  25 JRE and the connector). Its build context is the repository root, and the root
+  `.dockerignore` keeps host build outputs out of that context.
+- `docker-compose-confluent-cloud.yml`: the worker alone, against a Confluent Cloud cluster.
 - `docker-compose.yml`, `test.sh`, `connectors/*.json`: the stack, the smoke test, and the
   sample connector configs.

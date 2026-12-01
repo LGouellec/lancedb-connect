@@ -94,6 +94,18 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
             "Name of the top-level record field holding the embedding vector, expected to be an "
                     + "array/list of numbers.";
 
+    public static final String ALLOW_NO_VECTOR_FIELD_CONFIG = "lancedb.allow.no.vector.field";
+    public static final boolean ALLOW_NO_VECTOR_FIELD_DEFAULT = false;
+    private static final String ALLOW_NO_VECTOR_FIELD_DOC =
+            "Whether records may lack the vector field (absent or null), e.g. because the embedding "
+                    + "is computed later by a feature-engineering job that backfills the column. When "
+                    + "false (default), such a record fails the task. When true, it is written with a "
+                    + "null vector; if it is the first record for a table being auto-created, the "
+                    + "vector column is created with " + "'lancedb.vector.dimension'" + " when set, and "
+                    + "otherwise left out of the table (added later by 'lancedb.schema.evolution' once "
+                    + "a record carries a vector, or by the backfill job). Ignored when "
+                    + "'lancedb.embedding.provider' is set, since LanceDB then computes the vector.";
+
     public static final String VECTOR_DIMENSION_CONFIG = "lancedb.vector.dimension";
     private static final String VECTOR_DIMENSION_DOC =
             "Fixed dimension of the vector field. Only used when a table is being auto-created; "
@@ -430,6 +442,12 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
                     null,
                     Importance.MEDIUM,
                     VECTOR_DIMENSION_DOC)
+            .define(
+                    ALLOW_NO_VECTOR_FIELD_CONFIG,
+                    Type.BOOLEAN,
+                    ALLOW_NO_VECTOR_FIELD_DEFAULT,
+                    Importance.MEDIUM,
+                    ALLOW_NO_VECTOR_FIELD_DOC)
             .define(
                     BATCH_SIZE_CONFIG,
                     Type.INT,
@@ -848,6 +866,11 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
             throw new ConfigException(VECTOR_DIMENSION_CONFIG, value, "Value must be at least 1");
         }
         return value;
+    }
+
+    /** Whether records may lack the vector field; see {@link #ALLOW_NO_VECTOR_FIELD_CONFIG}. */
+    public boolean isNoVectorFieldAllowed() {
+        return getBoolean(ALLOW_NO_VECTOR_FIELD_CONFIG);
     }
 
     public int getBatchSize() {

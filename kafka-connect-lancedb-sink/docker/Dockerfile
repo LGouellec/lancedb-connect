@@ -6,18 +6,13 @@
 #   docker build -f kafka-connect-lancedb-sink/docker/Dockerfile -t lancedb-connect .
 # docker-compose.yml next to this file does exactly that.
 #
-# Why not an off-the-shelf Connect image: lancedb-uniffi's generated Java code uses the Panama FFM
-# API, so the worker needs JDK 22+ (the apache/kafka and Confluent images ship JDK 17/21), and the
-# native library must be built for Linux -- a plugin bundle built on a macOS host only contains a
-# .dylib.
+# The runtime is Confluent's cp-kafka-connect-base image, with two additions: a JDK 25, since
+# lancedb-uniffi's generated Java code uses the Panama FFM API (JDK 22+) and the image ships
+# JDK 21; and the native library built for Linux here -- a plugin bundle built on a macOS host
+# only contains a .dylib.
 
-# Must match the broker image in docker-compose.yml.
-ARG KAFKA_VERSION=4.1.0
-
-# The Kafka distribution (bin/, libs/, config/) is taken from the official image, which the
-# compose stack already pulls for the broker, rather than downloaded from archive.apache.org
-# (throttled to a few hundred KB/s; dlcdn.apache.org only carries the latest releases).
-FROM apache/kafka:${KAFKA_VERSION} AS kafka-dist
+# Confluent Platform 8.3 ships Kafka 4.3, matching the broker image in docker-compose.yml.
+ARG CP_VERSION=8.3.3
 
 # ---------------------------------------------------------------------------------------------
 # Build: the lancedb-uniffi native library (release), then the connector's plugin.path bundle.
@@ -92,33 +87,43 @@ COPY --from=builder /src/kafka-connect-lancedb-sink/build/plugin/kafka-connect-l
 COPY --from=builder /prebuilt/linux-*/liblancedb_uniffi.so /kafka-connect-lancedb-sink/native/
 
 # ---------------------------------------------------------------------------------------------
-# Runtime: a Kafka Connect distributed worker on JDK 25. Must stay the last stage: it is the
-# default target, which docker-compose.yml and the CI image build use.
+# Runtime: Confluent's Kafka Connect image (Community License, no connectors preinstalled), with
+# a JDK 25 added for lancedb-uniffi. Must stay the last stage: it is the default target, which
+# docker-compose.yml and the CI image build use.
+#
+# Configure the worker the usual Confluent way, with CONNECT_* environment variables
+# (CONNECT_BOOTSTRAP_SERVERS -> bootstrap.servers, ...). The image requires
+# CONNECT_BOOTSTRAP_SERVERS, CONNECT_GROUP_ID, CONNECT_{CONFIG,OFFSET,STATUS}_STORAGE_TOPIC,
+# CONNECT_KEY_CONVERTER, CONNECT_VALUE_CONVERTER and CONNECT_REST_ADVERTISED_HOST_NAME; see
+# docker-compose.yml.
 # ---------------------------------------------------------------------------------------------
-FROM eclipse-temurin:25-jre
+FROM confluentinc/cp-kafka-connect-base:${CP_VERSION}
 
-# curl is used by the compose healthcheck.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/*
+# The base image's JDK 21 can't run lancedb-uniffi's Panama FFM code; kafka-run-class uses
+# JAVA_HOME when set, so the worker runs on this JDK 25 instead. (glibc check: the native library
+# needs GLIBC_2.34 at most, which the image's UBI 9 base provides.)
+COPY --from=eclipse-temurin:25-jre /opt/java/openjdk /opt/java/openjdk-25
 
-COPY --from=kafka-dist /opt/kafka /opt/kafka
-
+# In the image's default plugin.path (CONNECT_PLUGIN_PATH).
 COPY --from=builder /src/kafka-connect-lancedb-sink/build/plugin/kafka-connect-lancedb-sink \
-    /opt/kafka/plugins/kafka-connect-lancedb-sink
+    /usr/share/confluent-hub-components/kafka-connect-lancedb-sink
 COPY --from=builder /prebuilt/linux-*/liblancedb_uniffi.so /opt/lancedb/native/liblancedb_uniffi.so
-COPY kafka-connect-lancedb-sink/docker/connect-distributed.properties /opt/kafka/config/connect-lancedb.properties
+
+# LanceDB tables written by the sample connector configs (lancedb.uri=/data/lancedb); the
+# worker runs as the base image's non-root appuser.
+USER root
+RUN mkdir -p /data/lancedb && chown appuser:appuser /data/lancedb
+USER appuser
+VOLUME /data/lancedb
 
 # - libraryOverride: the generated binding loads the native library from this absolute path
 #   (see NamespaceLibrary.findLibraryName) instead of searching java.library.path.
 # - enable-native-access: allows the FFM downcalls without a warning (a hard error in later JDKs).
-ENV KAFKA_OPTS="--enable-native-access=ALL-UNNAMED -Duniffi.component.lancedb.libraryOverride=/opt/lancedb/native/liblancedb_uniffi.so" \
+# - The env config provider lets connector configs reference worker environment variables, e.g.
+#   "lancedb.embedding.openai.api.key": "${env:OPENAI_API_KEY}".
+ENV JAVA_HOME=/opt/java/openjdk-25 \
+    PATH=/opt/java/openjdk-25/bin:$PATH \
+    KAFKA_OPTS="--enable-native-access=ALL-UNNAMED -Duniffi.component.lancedb.libraryOverride=/opt/lancedb/native/liblancedb_uniffi.so" \
     KAFKA_HEAP_OPTS="-Xms512m -Xmx1g" \
-    PATH=/opt/kafka/bin:$PATH
-
-# LanceDB tables written by the sample connector configs (lancedb.uri=/data/lancedb).
-RUN mkdir -p /data/lancedb
-VOLUME /data/lancedb
-
-EXPOSE 8083
-CMD ["connect-distributed.sh", "/opt/kafka/config/connect-lancedb.properties"]
+    CONNECT_CONFIG_PROVIDERS=env \
+    CONNECT_CONFIG_PROVIDERS_ENV_CLASS=org.apache.kafka.common.config.provider.EnvVarConfigProvider
