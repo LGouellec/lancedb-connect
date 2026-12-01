@@ -35,6 +35,7 @@ class LanceDbSinkConnectorConfigTest {
         assertTrue(config.isTableAutoCreateEnabled());
         assertEquals("vector", config.getVectorField());
         assertNull(config.getVectorDimension());
+        assertFalse(config.isNoVectorFieldAllowed());
         assertEquals(1000, config.getBatchSize());
     }
 

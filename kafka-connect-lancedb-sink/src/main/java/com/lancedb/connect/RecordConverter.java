@@ -113,6 +113,12 @@ final class RecordConverter {
         return vector;
     }
 
+    /** Whether the record carries a non-empty vector in {@code vectorField}. */
+    static boolean hasVector(SinkRecord record, String vectorField) {
+        List<Float> vector = extractVector(record, vectorField);
+        return vector != null && !vector.isEmpty();
+    }
+
     /**
      * One inferred column, used to build a {@code SchemaField} list when a table must be
      * auto-created.
@@ -157,11 +163,24 @@ final class RecordConverter {
      */
     static List<InferredField> inferSchema(
             SinkRecord record, String vectorField, Integer configuredDimension) {
+        return inferSchema(record, vectorField, configuredDimension, false);
+    }
+
+    /**
+     * Like {@link #inferSchema(SinkRecord, String, Integer)}, but when {@code allowMissingVector}
+     * is true a record whose vector field is missing, null, or empty, with no dimension
+     * configured, yields a schema without a vector column instead of failing: the column can be
+     * added later, once a record carries a vector or a backfill job computes it.
+     */
+    static List<InferredField> inferSchema(
+            SinkRecord record, String vectorField, Integer configuredDimension, boolean allowMissingVector) {
+        // With a configured dimension the vector column can always be sized, so nothing to skip.
+        boolean omitVector = allowMissingVector && configuredDimension == null && !hasVector(record, vectorField);
         Object value = record.value();
         if (value instanceof Struct) {
-            return inferFromStruct((Struct) value, vectorField, configuredDimension, record);
+            return inferFromStruct((Struct) value, vectorField, configuredDimension, omitVector, record);
         } else if (value instanceof Map) {
-            return inferFromMap((Map<?, ?>) value, vectorField, configuredDimension, record);
+            return inferFromMap((Map<?, ?>) value, vectorField, configuredDimension, omitVector, record);
         }
         throw new DataException(
                 "Unsupported record value type "
@@ -263,11 +282,14 @@ final class RecordConverter {
     }
 
     private static List<InferredField> inferFromStruct(
-            Struct struct, String vectorField, Integer configuredDimension, SinkRecord record) {
+            Struct struct, String vectorField, Integer configuredDimension, boolean omitVector, SinkRecord record) {
         List<InferredField> fields = new java.util.ArrayList<>();
         for (Field field : struct.schema().fields()) {
             String name = field.name();
             if (name.equals(vectorField)) {
+                if (omitVector) {
+                    continue;
+                }
                 int dimension = resolveVectorDimension(record, vectorField, configuredDimension);
                 fields.add(InferredField.vector(name, dimension));
                 continue;
@@ -308,13 +330,16 @@ final class RecordConverter {
     }
 
     private static List<InferredField> inferFromMap(
-            Map<?, ?> map, String vectorField, Integer configuredDimension, SinkRecord record) {
+            Map<?, ?> map, String vectorField, Integer configuredDimension, boolean omitVector, SinkRecord record) {
         List<InferredField> fields = new java.util.ArrayList<>();
         boolean sawVectorField = false;
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             String name = String.valueOf(entry.getKey());
             if (name.equals(vectorField)) {
                 sawVectorField = true;
+                if (omitVector) {
+                    continue;
+                }
                 int dimension = resolveVectorDimension(record, vectorField, configuredDimension);
                 fields.add(InferredField.vector(name, dimension));
                 continue;
@@ -322,7 +347,7 @@ final class RecordConverter {
             Object rawValue = entry.getValue();
             fields.add(InferredField.scalar(name, scalarKindOf(rawValue, name, record)));
         }
-        if (!sawVectorField) {
+        if (!sawVectorField && !omitVector) {
             // resolveVectorDimension throws unless a dimension was configured explicitly; without
             // it, there is no way to size the vector column for a field that isn't even present
             // on the record used to infer the schema.

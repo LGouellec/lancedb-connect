@@ -107,6 +107,48 @@ class RecordConverterTest {
     }
 
     @Test
+    void inferenceOmitsVectorColumnWhenMissingAndAllowed() {
+        SinkRecord record = mapRecord(Map.of("id", 4));
+
+        List<RecordConverter.InferredField> fields = RecordConverter.inferSchema(record, "vector", null, true);
+
+        assertEquals(List.of("id"), fields.stream().map(f -> f.name).toList());
+    }
+
+    @Test
+    void inferenceOmitsNullStructVectorWhenAllowed() {
+        Schema schema = SchemaBuilder.struct()
+                .field("id", Schema.INT32_SCHEMA)
+                .field("vector", SchemaBuilder.array(Schema.FLOAT32_SCHEMA).optional().build())
+                .build();
+        SinkRecord record = structRecord(new Struct(schema).put("id", 1));
+
+        assertThrows(DataException.class, () -> RecordConverter.inferSchema(record, "vector", null, false));
+        List<RecordConverter.InferredField> fields = RecordConverter.inferSchema(record, "vector", null, true);
+        assertEquals(List.of("id"), fields.stream().map(f -> f.name).toList());
+    }
+
+    @Test
+    void inferenceKeepsConfiguredVectorColumnWhenMissingAndAllowed() {
+        SinkRecord record = mapRecord(Map.of("id", 4));
+
+        List<RecordConverter.InferredField> fields = RecordConverter.inferSchema(record, "vector", 8, true);
+
+        assertEquals(List.of("id", "vector"), fields.stream().map(f -> f.name).toList());
+        assertEquals(8, fields.get(1).vectorDimension);
+    }
+
+    @Test
+    void hasVectorIsFalseForMissingNullOrEmptyVector() {
+        java.util.Map<String, Object> withNull = new java.util.HashMap<>();
+        withNull.put("vector", null);
+        assertEquals(false, RecordConverter.hasVector(mapRecord(Map.of("id", 1)), "vector"));
+        assertEquals(false, RecordConverter.hasVector(mapRecord(withNull), "vector"));
+        assertEquals(false, RecordConverter.hasVector(mapRecord(Map.of("vector", List.of())), "vector"));
+        assertEquals(true, RecordConverter.hasVector(mapRecord(Map.of("vector", List.of(1.0))), "vector"));
+    }
+
+    @Test
     void inferenceUsesConfiguredDimensionWhenVectorMissing() {
         SinkRecord record = mapRecord(Map.of("id", 5));
 

@@ -21,6 +21,7 @@ import com.lancedb.uniffi.Table;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.kafka.connect.errors.ConnectException;
+import org.apache.kafka.connect.errors.DataException;
 import org.apache.kafka.connect.errors.RetriableException;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.apache.kafka.connect.sink.SinkTask;
@@ -268,12 +269,32 @@ public class LanceDbSinkTask extends SinkTask {
                 log.warn("Skipping tombstone record ({})", describe(record));
                 continue;
             }
+            requireVector(record);
             String tableName = config.tableNameForTopic(record.topic());
             recordsByTable.computeIfAbsent(tableName, name -> new ArrayList<>()).add(record);
         }
 
         for (Map.Entry<String, List<SinkRecord>> entry : recordsByTable.entrySet()) {
             writeToTable(entry.getKey(), entry.getValue());
+        }
+    }
+
+    /**
+     * Fails on a record without a vector, unless the connector computes it (an embedding provider)
+     * or {@link LanceDbSinkConnectorConfig#ALLOW_NO_VECTOR_FIELD_CONFIG} lets it be filled in later.
+     */
+    private void requireVector(SinkRecord record) {
+        if (config.getEmbeddingProvider() != LanceDbSinkConnectorConfig.EmbeddingProvider.NONE
+                || config.isNoVectorFieldAllowed()) {
+            return;
+        }
+        if (!RecordConverter.hasVector(record, config.getVectorField())) {
+            throw new DataException(
+                    "Record at " + describe(record) + " has no vector in field '" + config.getVectorField()
+                            + "' (missing, null, or empty). Set '"
+                            + LanceDbSinkConnectorConfig.ALLOW_NO_VECTOR_FIELD_CONFIG
+                            + "=true' to write such records with a null vector, e.g. when it is computed "
+                            + "later by a feature-engineering job.");
         }
     }
 
@@ -628,10 +649,22 @@ public class LanceDbSinkTask extends SinkTask {
         LanceDbSinkConnectorConfig.EmbeddingProvider provider = config.getEmbeddingProvider();
         try {
             if (provider == LanceDbSinkConnectorConfig.EmbeddingProvider.NONE) {
-                List<SchemaField> schema = toSchemaFields(
-                        RecordConverter.inferSchema(
-                                sampleRecord, config.getVectorField(), config.getVectorDimension()),
-                        nonNullableColumns());
+                List<RecordConverter.InferredField> inferred = RecordConverter.inferSchema(
+                        sampleRecord,
+                        config.getVectorField(),
+                        config.getVectorDimension(),
+                        config.isNoVectorFieldAllowed());
+                if (inferred.stream().noneMatch(f -> f.kind == RecordConverter.InferredField.Kind.VECTOR)) {
+                    log.warn(
+                            "Auto-creating LanceDB table '{}' without a vector column: the first record has "
+                                    + "no '{}' and '{}' is unset. Add the column later, e.g. with '{}' once "
+                                    + "records carry a vector, or from the job that computes it.",
+                            tableName,
+                            config.getVectorField(),
+                            LanceDbSinkConnectorConfig.VECTOR_DIMENSION_CONFIG,
+                            LanceDbSinkConnectorConfig.SCHEMA_EVOLUTION_CONFIG);
+                }
+                List<SchemaField> schema = toSchemaFields(inferred, nonNullableColumns());
                 log.info("Auto-creating LanceDB table '{}' with schema {}", tableName, schema);
                 return await(connection.createEmptyTable(tableName, schema), config.getRequestTimeoutMs());
             }

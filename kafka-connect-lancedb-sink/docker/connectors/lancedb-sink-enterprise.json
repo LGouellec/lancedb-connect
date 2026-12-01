@@ -1,15 +1,15 @@
 {
   "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
   "tasks.max": "1",
-  "topics": "items-enterprise",
+  "topics": "financial-news",
   "key.converter": "org.apache.kafka.connect.storage.StringConverter",
   "value.converter": "org.apache.kafka.connect.json.JsonConverter",
   "value.converter.schemas.enable": "false",
   "lancedb.uri": "${env:LANCEDB_URI}",
   "lancedb.api.key": "${env:LANCEDB_API_KEY}",
-  "lancedb.region": "${env:LANCEDB_REGION}",
+  "lancedb.region": "us-east-1",
   "lancedb.host.override": "${env:LANCEDB_HOST_OVERRIDE}",
-  "lancedb.vector.field": "vector",
+  "lancedb.allow.no.vector.field": "true",
   "lancedb.batch.size": "100",
   "lancedb.connect.timeout.ms": "30000",
   "lancedb.request.timeout.ms": "60000"

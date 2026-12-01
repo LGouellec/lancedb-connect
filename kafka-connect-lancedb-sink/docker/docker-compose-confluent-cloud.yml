@@ -1,0 +1,73 @@
+# Kafka Connect worker with the LanceDB sink connector, against a Confluent Cloud cluster instead
+# of the local broker of docker-compose.yml. Export CC_KAFKA (bootstrap servers), CC_USER and
+# CC_KEY (a Kafka API key and secret), or put them in a .env file next to this one, then
+#   docker compose -f docker-compose-confluent-cloud.yml up -d --build --wait
+# The worker is configured with CONNECT_* variables, as in any Confluent Connect image.
+name: lancedb-connect-cc
+
+x-cc-jaas: &cc-jaas org.apache.kafka.common.security.plain.PlainLoginModule required username="${CC_USER:-}" password="${CC_KEY:-}";
+
+services:
+  connect:
+    build:
+      # The connector builds against ../bindings, so the context is the repository root.
+      context: ../..
+      dockerfile: kafka-connect-lancedb-sink/docker/Dockerfile
+    image: lancedb-connect:dev
+    hostname: connect
+    ports:
+      - "8083:8083"
+    environment:
+      # Only needed for connector configs that use LanceDB-computed embeddings, e.g.
+      # lancedb.embedding.openai.api.key=${env:OPENAI_API_KEY} with the env config provider.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Only needed for connectors/lancedb-sink-enterprise.json, which reads these through the
+      # env config provider. Export them (or put them in a .env file next to this one) before
+      # `docker compose up`. LANCEDB_HOST_OVERRIDE is the cluster's endpoint, e.g.
+      # https://lancedb.example.com, or http://host.docker.internal:<port> for a cluster
+      # port-forwarded to this host.
+      LANCEDB_URI: ${LANCEDB_URI:-db://kafka-connect}
+      LANCEDB_API_KEY: ${LANCEDB_API_KEY:-}
+      LANCEDB_REGION: ${LANCEDB_REGION:-us-east-1}
+      LANCEDB_HOST_OVERRIDE: ${LANCEDB_HOST_OVERRIDE:-}
+      CONNECT_BOOTSTRAP_SERVERS: ${CC_KAFKA:-}
+      # Not "connect-<name>": a sink connector's consumer group is connect-<connector name>, and
+      # Connect rejects a connector whose group equals the worker's.
+      CONNECT_GROUP_ID: lancedb-connect-cc-worker
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect-lancedb-test-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect-lancedb-test-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _connect-lancedb-test-status
+      # Confluent Cloud requires a replication factor of 3.
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 3
+      # The worker's own clients (internal topics, group membership).
+      CONNECT_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_SASL_MECHANISM: PLAIN
+      CONNECT_SASL_JAAS_CONFIG: *cc-jaas
+      CONNECT_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: https
+      # Sink tasks' consumers do not inherit the worker's client settings.
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_CONSUMER_SASL_MECHANISM: PLAIN
+      CONNECT_CONSUMER_SASL_JAAS_CONFIG: *cc-jaas
+      CONNECT_CONSUMER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: https
+      # Producer and admin clients, used for a dead letter queue (errors.deadletterqueue.*).
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_PRODUCER_SASL_MECHANISM: PLAIN
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: *cc-jaas
+      CONNECT_ADMIN_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_ADMIN_SASL_MECHANISM: PLAIN
+      CONNECT_ADMIN_SASL_JAAS_CONFIG: *cc-jaas
+    extra_hosts:
+      # Lets the worker reach an Enterprise cluster exposed on the host (Docker Desktop and
+      # Podman already define this name; Linux Docker Engine needs the mapping).
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8083/connector-plugins"]
+      interval: 5s
+      timeout: 5s
+      retries: 60

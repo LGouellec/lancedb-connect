@@ -5,7 +5,7 @@ name: lancedb-connect
 
 services:
   kafka:
-    image: apache/kafka:4.1.0
+    image: apache/kafka:4.3.2
     hostname: kafka
     ports:
       # For clients on the host (e.g. kcat -b localhost:9094). Containers use kafka:9092.
@@ -43,6 +43,22 @@ services:
     ports:
       - "8083:8083"
     environment:
+      # Worker config, Confluent-image style: CONNECT_FOO_BAR -> foo.bar.
+      CONNECT_BOOTSTRAP_SERVERS: kafka:9092
+      CONNECT_GROUP_ID: lancedb-connect
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      # Worker-level defaults; each connector config overrides the value converter.
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      # Single broker, so every internal topic has one replica.
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_FLUSH_INTERVAL_MS: 5000
       # Only needed for connector configs that use LanceDB-computed embeddings, e.g.
       # lancedb.embedding.openai.api.key=${env:OPENAI_API_KEY} with the env config provider.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
