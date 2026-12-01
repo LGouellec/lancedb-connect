@@ -471,13 +471,14 @@ public class LanceDbSinkTask extends SinkTask {
     }
 
     /**
-     * An upsert on the table's unenforced primary key (an empty {@code on} defaults to it), forced
+     * An upsert on the configured primary key (which must match the table's unenforced primary
+     * key; the remote client rejects an empty {@code on} rather than defaulting it), forced
      * through the MemWAL ({@code useRte = true} errors rather than silently falling back to the
      * standard merge path if the table has no RTE write spec).
      */
     private MergeInsertOptions rteUpsertOptions() {
         return new MergeInsertOptions(
-                List.of(), // on: the table's unenforced primary key
+                List.of(config.getRtePrimaryKey()), // on: must equal the table's unenforced primary key
                 true, // whenMatchedUpdateAll
                 null, // whenMatchedUpdateAllFilter
                 true, // whenNotMatchedInsertAll
