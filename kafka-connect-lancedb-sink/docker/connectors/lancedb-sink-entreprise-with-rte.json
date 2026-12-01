@@ -1,0 +1,22 @@
+{
+  "connector.class": "com.lancedb.connect.LanceDbSinkConnector",
+  "tasks.max": "1",
+  "topics": "financial-news",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "lancedb.uri": "${env:LANCEDB_URI}",
+  "lancedb.api.key": "${env:LANCEDB_API_KEY}",
+  "lancedb.region": "us-east-1",
+  "lancedb.host.override": "${env:LANCEDB_HOST_OVERRIDE}",
+  "lancedb.allow.no.vector.field": "true",
+  "lancedb.table.name.format": "${topic}-rte",
+  "lancedb.batch.size": "100",
+  "lancedb.connect.timeout.ms": "30000",
+  "lancedb.request.timeout.ms": "60000",
+  "lancedb.schema.evolution": "add",
+  "lancedb.rte.enabled": "true",
+  "lancedb.rte.primary.key": "id",
+  "lancedb.rte.sharding": "unsharded",
+  "lancedb.rte.flush.interval.ms": "30000"
+}
