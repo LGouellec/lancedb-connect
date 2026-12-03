@@ -30,7 +30,8 @@ import java.util.Set;
  *       record) is retried on a later record; one whose type LanceDB cannot store is skipped
  *       with a warning, as before schema evolution existed.
  *   <li>In {@code add-drop} mode, a column with no matching field is dropped -- only when the
- *       record carries a declared Connect schema, and never for {@code protectedColumns}.
+ *       record carries a declared Connect schema, and never for {@code protectedColumns} nor for
+ *       a computed column (one LanceDB fills itself, e.g. from a feature-engineering Function).
  *   <li>A field whose type differs from its existing column is only logged: LanceDB cannot
  *       change a column's type in place without rewriting it.
  * </ul>
@@ -49,6 +50,8 @@ final class TableSchemaEvolver {
     private final Map<String, Object> reconciledShapeByTable = new HashMap<>();
     /** Known columns per table (name to type), refreshed after every alteration. */
     private final Map<String, Map<String, DataType>> columnsByTable = new HashMap<>();
+    /** Computed columns per table, refreshed together with {@link #columnsByTable}. */
+    private final Map<String, Set<String>> computedColumnsByTable = new HashMap<>();
 
     TableSchemaEvolver(LanceDbSinkConnectorConfig config, Await await) {
         this.config = config;
@@ -77,6 +80,7 @@ final class TableSchemaEvolver {
      */
     Plan plan(String tableName, Table table, SinkRecord record, Set<String> protectedColumns) {
         Map<String, DataType> columns = columns(tableName, table);
+        Set<String> computed = computedColumnsByTable.getOrDefault(tableName, Set.of());
         List<String> fields = RecordConverter.fieldNames(record);
         String vectorField = config.getEmbeddingProvider() == LanceDbSinkConnectorConfig.EmbeddingProvider.NONE
                 ? config.getVectorField()
@@ -85,6 +89,10 @@ final class TableSchemaEvolver {
         List<SchemaField> toAdd = new ArrayList<>();
         boolean complete = true;
         for (String name : fields) {
+            if (computed.contains(name)) {
+                // LanceDB fills it itself and the write leaves it out, whatever the record holds.
+                continue;
+            }
             RecordConverter.InferredField inferred;
             try {
                 inferred = RecordConverter.inferField(record, name, vectorField, config.getVectorDimension());
@@ -118,7 +126,7 @@ final class TableSchemaEvolver {
                 && RecordConverter.hasDeclaredSchema(record)) {
             Set<String> fieldSet = Set.copyOf(fields);
             for (String column : columns.keySet()) {
-                if (!fieldSet.contains(column) && !protectedColumns.contains(column)) {
+                if (!fieldSet.contains(column) && !protectedColumns.contains(column) && !computed.contains(column)) {
                     toDrop.add(column);
                 }
             }
@@ -141,6 +149,7 @@ final class TableSchemaEvolver {
         }
         if (plan.altersTable()) {
             columnsByTable.remove(tableName);
+            computedColumnsByTable.remove(tableName);
         }
         if (plan.complete()) {
             reconciledShapeByTable.put(tableName, RecordConverter.shapeOf(record));
@@ -150,11 +159,13 @@ final class TableSchemaEvolver {
     void forget(String tableName) {
         reconciledShapeByTable.remove(tableName);
         columnsByTable.remove(tableName);
+        computedColumnsByTable.remove(tableName);
     }
 
     void clear() {
         reconciledShapeByTable.clear();
         columnsByTable.clear();
+        computedColumnsByTable.clear();
     }
 
     private Map<String, DataType> columns(String tableName, Table table) {
@@ -165,6 +176,11 @@ final class TableSchemaEvolver {
                 columns.put(field.name(), field.dataType());
             }
             columnsByTable.put(tableName, columns);
+            computedColumnsByTable.put(
+                    tableName,
+                    Set.copyOf(await.await(
+                            table.computedColumns(),
+                            "read the computed columns of LanceDB table '" + tableName + "'")));
         }
         return columns;
     }
