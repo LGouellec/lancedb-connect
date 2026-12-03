@@ -15,11 +15,14 @@ use crate::error::{Error, LanceDbBindingError};
 use crate::types::{DataType, SchemaField};
 
 pub(crate) fn schema_to_arrow(fields: &[SchemaField]) -> Result<SchemaRef, Error> {
-    let arrow_fields: Vec<Field> = fields.iter().map(field_to_arrow).collect();
+    let arrow_fields = fields
+        .iter()
+        .map(field_to_arrow)
+        .collect::<Result<Vec<Field>, Error>>()?;
     Ok(Arc::new(Schema::new(arrow_fields)))
 }
 
-fn field_to_arrow(field: &SchemaField) -> Field {
+fn field_to_arrow(field: &SchemaField) -> Result<Field, Error> {
     let data_type = match &field.data_type {
         DataType::Boolean => ArrowDataType::Boolean,
         DataType::Int32 => ArrowDataType::Int32,
@@ -31,8 +34,14 @@ fn field_to_arrow(field: &SchemaField) -> Field {
             Arc::new(Field::new("item", ArrowDataType::Float32, true)),
             *dimension as i32,
         ),
+        DataType::Other { arrow_type } => {
+            return Err(LanceDbBindingError::UnsupportedColumnType {
+                type_name: arrow_type.clone(),
+            }
+            .into())
+        }
     };
-    Field::new(&field.name, data_type, field.nullable)
+    Ok(Field::new(&field.name, data_type, field.nullable))
 }
 
 pub(crate) fn arrow_to_schema(schema: &Schema) -> Result<Vec<SchemaField>, Error> {
@@ -40,7 +49,7 @@ pub(crate) fn arrow_to_schema(schema: &Schema) -> Result<Vec<SchemaField>, Error
         .fields()
         .iter()
         .map(|field| {
-            let data_type = arrow_to_data_type(field.data_type())?;
+            let data_type = arrow_to_data_type(field.data_type());
             Ok(SchemaField {
                 name: field.name().clone(),
                 data_type,
@@ -50,25 +59,28 @@ pub(crate) fn arrow_to_schema(schema: &Schema) -> Result<Vec<SchemaField>, Error
         .collect()
 }
 
-fn arrow_to_data_type(data_type: &ArrowDataType) -> Result<DataType, Error> {
+/// Maps an Arrow type to its binding [`DataType`]; types the bindings do not
+/// model become [`DataType::Other`] rather than an error, so tables carrying
+/// such columns (e.g. a struct added by a feature-engineering job) can still
+/// be inspected and written to.
+fn arrow_to_data_type(data_type: &ArrowDataType) -> DataType {
     match data_type {
-        ArrowDataType::Boolean => Ok(DataType::Boolean),
-        ArrowDataType::Int32 => Ok(DataType::Int32),
-        ArrowDataType::Int64 => Ok(DataType::Int64),
-        ArrowDataType::Float32 => Ok(DataType::Float32),
-        ArrowDataType::Float64 => Ok(DataType::Float64),
-        ArrowDataType::Utf8 => Ok(DataType::Utf8),
+        ArrowDataType::Boolean => DataType::Boolean,
+        ArrowDataType::Int32 => DataType::Int32,
+        ArrowDataType::Int64 => DataType::Int64,
+        ArrowDataType::Float32 => DataType::Float32,
+        ArrowDataType::Float64 => DataType::Float64,
+        ArrowDataType::Utf8 => DataType::Utf8,
         ArrowDataType::FixedSizeList(inner, dimension)
             if matches!(inner.data_type(), ArrowDataType::Float32) =>
         {
-            Ok(DataType::Vector {
+            DataType::Vector {
                 dimension: (*dimension).max(0) as u32,
-            })
+            }
         }
-        other => Err(LanceDbBindingError::UnsupportedColumnType {
-            type_name: format!("{other:?}"),
-        }
-        .into()),
+        other => DataType::Other {
+            arrow_type: format!("{other:?}"),
+        },
     }
 }
 
@@ -124,4 +136,51 @@ pub(crate) fn record_batch_to_json_rows(batch: &RecordBatch) -> Result<Vec<Strin
         message: source.to_string(),
     })?;
     Ok(text.lines().map(str::to_string).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unmodelled_arrow_types_are_reported_as_other() {
+        let sentiment = ArrowDataType::Struct(
+            vec![
+                Field::new("label", ArrowDataType::Utf8, true),
+                Field::new("score", ArrowDataType::Float32, true),
+            ]
+            .into(),
+        );
+        let schema = Schema::new(vec![
+            Field::new("id", ArrowDataType::Int64, false),
+            Field::new("sentiment", sentiment, true),
+            Field::new(
+                "embedding",
+                ArrowDataType::FixedSizeList(
+                    Arc::new(Field::new("item", ArrowDataType::Float32, true)),
+                    3072,
+                ),
+                true,
+            ),
+        ]);
+
+        let fields = arrow_to_schema(&schema).expect("schema with a struct column converts");
+        assert_eq!(fields[0].data_type, DataType::Int64);
+        assert!(
+            matches!(&fields[1].data_type, DataType::Other { arrow_type } if arrow_type.starts_with("Struct"))
+        );
+        assert_eq!(fields[2].data_type, DataType::Vector { dimension: 3072 });
+    }
+
+    #[test]
+    fn other_cannot_be_turned_back_into_arrow() {
+        let field = SchemaField {
+            name: "sentiment".to_string(),
+            data_type: DataType::Other {
+                arrow_type: "Struct(...)".to_string(),
+            },
+            nullable: true,
+        };
+        assert!(schema_to_arrow(&[field]).is_err());
+    }
 }
