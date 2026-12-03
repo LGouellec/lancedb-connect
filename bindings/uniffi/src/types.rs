@@ -2,7 +2,9 @@
 ///
 /// This is a curated subset of Arrow types covering the common cases
 /// (scalars plus fixed-size float32 vectors); more variants can be added as
-/// binding coverage grows.
+/// binding coverage grows. Any other Arrow type found in an existing table's
+/// schema is reported as [`DataType::Other`] so that reading a schema never
+/// fails because of a column these bindings cannot model.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum DataType {
     Boolean,
@@ -13,6 +15,11 @@ pub enum DataType {
     Utf8,
     /// A fixed-size list of `Float32`, LanceDB's vector column representation.
     Vector { dimension: u32 },
+    /// Any Arrow type not covered above (e.g. a struct, a variable-size list,
+    /// a timestamp), described by its Arrow debug representation. It is only
+    /// ever returned by [`crate::Table::schema`]; it cannot be used to create
+    /// a table or add a column.
+    Other { arrow_type: String },
 }
 
 /// One column of a table [`schema`][crate::Table::schema].

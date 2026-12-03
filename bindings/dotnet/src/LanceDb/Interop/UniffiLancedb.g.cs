@@ -10735,7 +10735,9 @@ class FfiConverterTypeBedrockEmbeddingModel : FfiConverterRustBuffer<BedrockEmbe
 ///
 /// This is a curated subset of Arrow types covering the common cases
 /// (scalars plus fixed-size float32 vectors); more variants can be added as
-/// binding coverage grows.
+/// binding coverage grows. Any other Arrow type found in an existing table's
+/// schema is reported as [`DataType::Other`] so that reading a schema never
+/// fails because of a column these bindings cannot model.
 /// </summary>
 internal record DataType
 {
@@ -10755,6 +10757,14 @@ internal record DataType
     /// A fixed-size list of `Float32`, LanceDB's vector column representation.
     /// </summary>
     public record Vector(uint Dimension) : DataType { }
+
+    /// <summary>
+    /// Any Arrow type not covered above (e.g. a struct, a variable-size list,
+    /// a timestamp), described by its Arrow debug representation. It is only
+    /// ever returned by [`crate::Table::schema`]; it cannot be used to create
+    /// a table or add a column.
+    /// </summary>
+    public record Other(string ArrowType) : DataType { }
 }
 
 class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>
@@ -10780,6 +10790,8 @@ class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>
                 return new DataType.Utf8();
             case 7:
                 return new DataType.Vector(FfiConverterUInt32.INSTANCE.Read(stream));
+            case 8:
+                return new DataType.Other(FfiConverterString.INSTANCE.Read(stream));
             default:
                 throw new InternalException(
                     String.Format(
@@ -10808,6 +10820,8 @@ class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>
                 return 4;
             case DataType.Vector variant_value:
                 return 4 + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Dimension);
+            case DataType.Other variant_value:
+                return 4 + FfiConverterString.INSTANCE.AllocationSize(variant_value.ArrowType);
             default:
                 throw new InternalException(
                     String.Format(
@@ -10843,6 +10857,10 @@ class FfiConverterTypeDataType : FfiConverterRustBuffer<DataType>
             case DataType.Vector variant_value:
                 stream.WriteInt(7);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.Dimension, stream);
+                break;
+            case DataType.Other variant_value:
+                stream.WriteInt(8);
+                FfiConverterString.INSTANCE.Write(variant_value.ArrowType, stream);
                 break;
             default:
                 throw new InternalException(
