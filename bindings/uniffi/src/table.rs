@@ -3,6 +3,7 @@ use std::sync::Arc;
 use arrow_schema::{Schema as ArrowSchema, SchemaRef};
 use lancedb::index::scalar::FullTextSearchQuery;
 use lancedb::query::{ExecutableQuery, QueryBase, Select};
+use lancedb::table::computed_columns::COMPUTED_COLUMN_META_KEY;
 use lancedb::table::{ColumnKind, TableDefinition};
 
 use crate::convert::{
@@ -21,12 +22,37 @@ use crate::types::{
 };
 use crate::validation::{validate_columns, validate_rows, validate_vector};
 
+/// Whether `field` is a computed column: one whose values LanceDB derives itself (from a SQL
+/// expression or a registered Function, e.g. a feature-engineering job) and that a write must
+/// therefore never carry -- not even as nulls, which LanceDB rejects by column name.
+fn is_computed(field: &arrow_schema::Field) -> bool {
+    field
+        .metadata()
+        .get(COMPUTED_COLUMN_META_KEY)
+        .is_some_and(|value| value == "true")
+}
+
+/// Returns `schema` without its computed columns (see [`is_computed`]).
+fn without_computed_columns(schema: SchemaRef) -> SchemaRef {
+    if !schema.fields().iter().any(|field| is_computed(field)) {
+        return schema;
+    }
+    let fields = schema
+        .fields()
+        .iter()
+        .filter(|field| !is_computed(field))
+        .cloned()
+        .collect::<Vec<_>>();
+    Arc::new(ArrowSchema::new_with_metadata(fields, schema.metadata().clone()))
+}
+
 /// Returns `schema` (as returned by `lancedb::Table::schema`, which includes any embedding
-/// columns) with those embedding columns dropped.
+/// columns) with those embedding columns and any computed columns dropped.
 ///
 /// `Table::add`'s JSON rows describe only the physical, user-supplied columns -- LanceDB
 /// computes embedding columns itself from their source column once the batch reaches
-/// `lancedb::Table::add` (see `crate::embedding`), so a row never carries a value for them.
+/// `lancedb::Table::add` (see `crate::embedding`), and fills computed columns on refresh, so a
+/// row never carries a value for either.
 fn physical_schema(schema: SchemaRef) -> lancedb::Result<SchemaRef> {
     let table_def = TableDefinition::try_from_rich_schema(schema)?;
     if table_def
@@ -34,14 +60,14 @@ fn physical_schema(schema: SchemaRef) -> lancedb::Result<SchemaRef> {
         .iter()
         .all(|def| matches!(def.kind, ColumnKind::Physical))
     {
-        return Ok(table_def.schema);
+        return Ok(without_computed_columns(table_def.schema));
     }
     let physical_fields = table_def
         .schema
         .fields()
         .iter()
         .zip(table_def.column_definitions.iter())
-        .filter(|(_, def)| matches!(def.kind, ColumnKind::Physical))
+        .filter(|(field, def)| matches!(def.kind, ColumnKind::Physical) && !is_computed(field))
         .map(|(field, _)| field.clone())
         .collect::<Vec<_>>();
     Ok(Arc::new(ArrowSchema::new(physical_fields)))
@@ -106,6 +132,20 @@ impl Table {
     pub async fn schema(&self) -> Result<Vec<SchemaField>, Error> {
         let schema = self.inner.schema().await?;
         arrow_to_schema(&schema)
+    }
+
+    /// Returns the names of the table's computed columns: those LanceDB fills itself (from a
+    /// SQL expression or a registered Function) and that writes therefore never carry.
+    /// [`Self::add`], [`Self::add_with_options`] and [`Self::merge_insert`] already leave
+    /// them out of the rows they send.
+    pub async fn computed_columns(&self) -> Result<Vec<String>, Error> {
+        let schema = self.inner.schema().await?;
+        Ok(schema
+            .fields()
+            .iter()
+            .filter(|field| is_computed(field))
+            .map(|field| field.name().clone())
+            .collect())
     }
 
     /// Counts every row in the table.
@@ -483,7 +523,7 @@ impl Table {
                     .to_string(),
             });
         }
-        let schema = self.inner.schema().await?;
+        let schema = without_computed_columns(self.inner.schema().await?);
         let batch = rows_to_record_batch(schema.clone(), &rows_json)?;
         let reader = arrow_array::RecordBatchIterator::new(vec![Ok(batch)], schema);
 
@@ -602,5 +642,71 @@ impl Table {
     /// Checks out the latest version of the table.
     pub async fn checkout_latest(&self) -> Result<(), Error> {
         self.inner.checkout_latest().await.map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use arrow_schema::{DataType as ArrowDataType, Field};
+
+    use super::*;
+
+    fn computed(field: Field) -> Field {
+        field.with_metadata(HashMap::from([
+            (COMPUTED_COLUMN_META_KEY.to_string(), "true".to_string()),
+            ("computed_column.kind".to_string(), "function".to_string()),
+        ]))
+    }
+
+    fn feature_engineered_schema() -> SchemaRef {
+        let sentiment = ArrowDataType::Struct(
+            vec![
+                Field::new("label", ArrowDataType::Utf8, true),
+                Field::new("score", ArrowDataType::Float32, true),
+            ]
+            .into(),
+        );
+        let embedding = ArrowDataType::FixedSizeList(
+            Arc::new(Field::new("item", ArrowDataType::Float32, true)),
+            3072,
+        );
+        Arc::new(ArrowSchema::new(vec![
+            Field::new("id", ArrowDataType::Int64, false),
+            Field::new("text", ArrowDataType::Utf8, true),
+            computed(Field::new("sentiment", sentiment, true)),
+            computed(Field::new("embedding", embedding, true)),
+        ]))
+    }
+
+    fn names(schema: &ArrowSchema) -> Vec<&str> {
+        schema.fields().iter().map(|f| f.name().as_str()).collect()
+    }
+
+    #[test]
+    fn writes_leave_out_computed_columns() {
+        let schema = feature_engineered_schema();
+        assert_eq!(names(&without_computed_columns(schema.clone())), ["id", "text"]);
+        assert_eq!(names(&physical_schema(schema).unwrap()), ["id", "text"]);
+    }
+
+    #[test]
+    fn schema_without_computed_columns_is_unchanged() {
+        let schema = Arc::new(ArrowSchema::new(vec![Field::new(
+            "id",
+            ArrowDataType::Int64,
+            false,
+        )]));
+        assert!(Arc::ptr_eq(&without_computed_columns(schema.clone()), &schema));
+    }
+
+    #[test]
+    fn rows_decode_without_the_computed_columns() {
+        let schema = physical_schema(feature_engineered_schema()).unwrap();
+        let batch =
+            rows_to_record_batch(schema, &[r#"{"id": 1, "text": "stocks up"}"#.to_string()])
+                .unwrap();
+        assert_eq!(names(&batch.schema()), ["id", "text"]);
     }
 }
