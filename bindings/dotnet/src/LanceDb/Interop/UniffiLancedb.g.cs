@@ -1573,6 +1573,16 @@ static class _UniFFILib
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+    ulong uniffi_lancedb_uniffi_fn_method_table_computed_columns(ulong @ptr);
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
     ulong uniffi_lancedb_uniffi_fn_method_table_count_rows(ulong @ptr);
 
 #if NET8_0_OR_GREATER
@@ -2898,6 +2908,16 @@ static class _UniFFILib
     [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+    ushort uniffi_lancedb_uniffi_checksum_method_table_computed_columns();
+
+#if NET8_0_OR_GREATER
+    [LibraryImport("lancedb_uniffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("lancedb_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
     ushort uniffi_lancedb_uniffi_checksum_method_table_count_rows();
 
 #if NET8_0_OR_GREATER
@@ -3578,6 +3598,16 @@ static class _UniFFILib
             {
                 throw new UniffiContractChecksumException(
                     $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_compact_rte` checksum `3119`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum =
+                _UniFFILib.uniffi_lancedb_uniffi_checksum_method_table_computed_columns();
+            if (checksum != 5727)
+            {
+                throw new UniffiContractChecksumException(
+                    $"LanceDb.Interop: uniffi bindings expected function `uniffi_lancedb_uniffi_checksum_method_table_computed_columns` checksum `5727`, library returned `{checksum}`"
                 );
             }
         }
@@ -6397,6 +6427,15 @@ internal interface ITable
     Task CompactRte();
 
     /// <summary>
+    /// Returns the names of the table's computed columns: those LanceDB fills itself (from a
+    /// SQL expression or a registered Function) and that writes therefore never carry.
+    /// [`Self::add`], [`Self::add_with_options`] and [`Self::merge_insert`] already leave
+    /// them out of the rows they send.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    Task<string[]> ComputedColumns();
+
+    /// <summary>
     /// Counts every row in the table.
     /// </summary>
     /// <exception cref="Exception"></exception>
@@ -6974,6 +7013,45 @@ internal class Table : ITable, IDisposable
             },
             // Free
             (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_void(future),
+            // Error
+            FfiConverterTypeError.INSTANCE
+        );
+    }
+
+    /// <summary>
+    /// Returns the names of the table's computed columns: those LanceDB fills itself (from a
+    /// SQL expression or a registered Function) and that writes therefore never carry.
+    /// [`Self::add`], [`Self::add_with_options`] and [`Self::merge_insert`] already leave
+    /// them out of the rows they send.
+    /// </summary>
+    /// <exception cref="Exception"></exception>
+    public async Task<string[]> ComputedColumns()
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future
+            CallWithPointer(thisPtr =>
+            {
+                return _UniFFILib.uniffi_lancedb_uniffi_fn_method_table_computed_columns(thisPtr);
+            }),
+            // Poll
+            (ulong future, IntPtr continuation, ulong data) =>
+                _UniFFILib.ffi_lancedb_uniffi_rust_future_poll_rust_buffer(
+                    future,
+                    continuation,
+                    data
+                ),
+            // Complete
+            (ulong future, ref UniffiRustCallStatus status) =>
+            {
+                return _UniFFILib.ffi_lancedb_uniffi_rust_future_complete_rust_buffer(
+                    future,
+                    ref status
+                );
+            },
+            // Free
+            (ulong future) => _UniFFILib.ffi_lancedb_uniffi_rust_future_free_rust_buffer(future),
+            // Lift
+            (result) => FfiConverterSequenceString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeError.INSTANCE
         );
