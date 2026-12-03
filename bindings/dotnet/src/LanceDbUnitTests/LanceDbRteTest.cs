@@ -69,8 +69,10 @@ public class LanceDbRteTest
             )
         );
 
+        // DisableRte refuses while the RTE holds rows not yet merged into the base table
+        // (merging them, CompactRte, is remote-only), so the spec stays installed.
         await table.CloseRteWritersAsync();
-        await table.DisableRteAsync();
-        Assert.That(await table.GetRteSpecAsync(), Is.Null);
+        Assert.ThrowsAsync<LanceDbException>(() => table.DisableRteAsync());
+        Assert.That(await table.GetRteSpecAsync(), Is.Not.Null);
     }
 }
