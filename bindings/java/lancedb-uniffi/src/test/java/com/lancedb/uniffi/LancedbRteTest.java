@@ -68,9 +68,11 @@ final class LancedbRteTest {
             awaitFailure(Error.class,
                     table.mergeInsert(List.of("{\"id\": 3, \"name\": \"c\"}"), insertOnly));
 
+            // disableRte refuses while the RTE holds rows not yet merged into the base table
+            // (merging them, compactRte, is remote-only), so the spec stays installed.
             await(table.closeRteWriters());
-            await(table.disableRte());
-            assertNull(await(table.getRteSpec()));
+            awaitFailure(Error.class, table.disableRte());
+            assertNotNull(await(table.getRteSpec()));
         }
     }
 }

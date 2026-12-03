@@ -327,7 +327,7 @@ mod tests {
             writer_config_defaults: HashMap::new(),
         };
         table.enable_rte(spec.clone()).await.unwrap();
-        assert_eq!(table.get_rte_spec().await.unwrap(), Some(spec));
+        assert_eq!(table.get_rte_spec().await.unwrap(), Some(spec.clone()));
 
         let result = table
             .merge_insert(
@@ -362,9 +362,11 @@ mod tests {
             .await
             .is_err());
 
+        // disable_rte refuses while the RTE holds rows not yet merged into the base table
+        // (merging them, compact_rte, is remote-only), so the spec stays installed.
         table.close_rte_writers().await.unwrap();
-        table.disable_rte().await.unwrap();
-        assert_eq!(table.get_rte_spec().await.unwrap(), None);
+        assert!(table.disable_rte().await.is_err());
+        assert_eq!(table.get_rte_spec().await.unwrap(), Some(spec));
         let _ = std::fs::remove_dir_all(dir);
     }
 
