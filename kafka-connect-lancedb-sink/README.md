@@ -46,8 +46,12 @@ a finished production connector.
 - `put()` blocks on each LanceDB write and only returns once every batch has been committed, so
   Connect only advances offsets past durably-written records -- i.e. at-least-once delivery. On
   the default path, a task restart after a partial failure may re-append already-written rows; on
-  the RTE path, redelivered records simply upsert the same key again.
+  the RTE path, redelivered records simply upsert the same key again. Set
+  `lancedb.delivery.guarantee=exactly-once` to never append a record twice (see **Exactly-once
+  delivery**).
 - Tombstones (null record values) are logged and skipped, not deleted from LanceDB.
+- With `lancedb.batch.timeout.ms` > 0, records are buffered across `put()` calls instead (see
+  **Batching across `put()` calls**); delivery stays at-least-once.
 - An existing table's columns can follow the records' schema (`lancedb.schema.evolution`): new
   fields become new columns, and with `add-drop` removed fields are dropped. See **Schema
   evolution** below.
@@ -65,7 +69,9 @@ a finished production connector.
 | `lancedb.vector.field` | `vector` | Name of the record field holding the embedding vector. |
 | `lancedb.vector.dimension` | *(inferred)* | Fixed vector dimension; only needed if a table is auto-created and the first record's vector could be null/empty. |
 | `lancedb.allow.no.vector.field` | `false` | Accept records whose vector field is missing or null (e.g. the embedding is backfilled later by a feature-engineering job); they are written with a null vector. When `false`, such a record fails the task. If the first record of an auto-created table has no vector, the vector column is sized from `lancedb.vector.dimension`, or left out until a record carries one (with `lancedb.schema.evolution=add`) or the backfill job adds it. Ignored when `lancedb.embedding.provider` is set. |
-| `lancedb.batch.size` | `1000` | Max rows per `Table.add()` (or, with RTE, `Table.mergeInsert()`) call; each `put()` batch is chunked into groups of at most this size, per destination table (and per shard with RTE). |
+| `lancedb.batch.size` | `1000` | Max rows per `Table.add()` (or, with RTE, `Table.mergeInsert()`) call; each `put()` batch is chunked into groups of at most this size, per destination table (and per shard with RTE). With `lancedb.batch.timeout.ms` > 0, also the number of buffered records that triggers a write. |
+| `lancedb.delivery.guarantee` | `at-least-once` | `at-least-once` or `exactly-once`. With `exactly-once`, appended rows also store their Kafka topic, partition and offset, and records already in the table are skipped. See **Exactly-once delivery**. |
+| `lancedb.batch.timeout.ms` | `0` | When > 0, records are buffered across `put()` calls and written once `lancedb.batch.size` records are buffered or the oldest one has waited this long, whichever comes first; a timer writes the buffer even if no further `put()` arrives. `0` disables buffering: every `put()` is written right away. See **Batching across `put()` calls**. |
 | `lancedb.connect.timeout.ms` | `30000` | Timeout for opening the LanceDB connection; also bounds the async Bedrock provider registration (see below). |
 | `lancedb.request.timeout.ms` | `60000` | Timeout for a single LanceDB operation (open/create table, insert). |
 | `lancedb.schema.evolution` | `none` | `none`, `add`, or `add-drop`: whether existing tables gain columns for new record fields (and lose columns for removed ones). See **Schema evolution**. |
@@ -115,6 +121,65 @@ a finished production connector.
 | `lancedb.embedding.ibm-watsonx.iam.url` | *(none)* | Overrides the default `https://iam.cloud.ibm.com/identity/token` IAM token endpoint. |
 
 See `LanceDbSinkConnectorConfig` for the authoritative definitions.
+
+
+## Batching across `put()` calls
+
+Kafka Connect hands each `put()` whatever the consumer polled, which can be a handful of records
+on a quiet topic. Many small writes are costly in LanceDB (one fragment, or one MemWAL append,
+per call). Set `lancedb.batch.timeout.ms` to trade a bounded delay for larger writes:
+
+- Records are buffered in the task. After each `put()`, the whole buffer is written if it holds
+  at least `lancedb.batch.size` records or its oldest record has waited `lancedb.batch.timeout.ms`;
+  otherwise nothing is written yet.
+- A timer writes the buffer as soon as its oldest record reaches the timeout, without waiting for
+  another `put()` (Connect only calls an idle task's `put()` about once per
+  `offset.flush.interval.ms`).
+- Offsets are only committed for records written to LanceDB (`preCommit`), so a restart or
+  rebalance redelivers whatever was still buffered: delivery stays at-least-once. Buffered records
+  of revoked partitions are dropped, for their new owner to read again.
+- A timer write that fails with a retriable error is retried after another timeout; any other
+  failure fails the task on its next `put()` or offset commit.
+- `0` (default) disables buffering: every `put()` is written right away, chunked by
+  `lancedb.batch.size`.
+
+## Exactly-once delivery
+
+Kafka Connect commits a sink's offsets to Kafka separately from the sink's own writes, so after a
+crash or rebalance it redelivers whatever was written since the last commit. On the default
+append path, that writes those rows a second time. With `lancedb.delivery.guarantee=exactly-once`,
+the connector keeps track of what it wrote in LanceDB itself:
+
+- Every appended row also gets three columns: `_kafka_topic`, `_kafka_partition` and
+  `_kafka_offset`, the record's source coordinates (before any SMT renamed its topic). They are
+  part of the row, so they are committed in the same LanceDB commit as the data, never apart from
+  it. Auto-created tables get them; existing tables have them added (older rows hold nulls).
+- When a partition's records first reach a table after the task starts or is assigned the
+  partition, the task reads back the highest `_kafka_offset` of that partition in the table, and
+  skips every record at or below it. It only searches from the first offset Connect delivers (the
+  committed one), so usually only the rows written since the last offset commit are read: one
+  filtered count, plus one small query when it finds any.
+- Rows of one partition are always written to a table in offset order, and each `Table.add()` is
+  atomic. The highest offset in the table is therefore exactly how far that partition got, even
+  after a failure halfway through a `put()`.
+- The watermark lives per destination table, so SMTs that route one partition's records to several
+  tables are handled.
+- Schema evolution (`add-drop`) never drops the three columns.
+
+Things to know:
+
+- **Replaying on purpose:** rewinding the consumer group no longer rewrites rows that are still in
+  the table; they are skipped. To reload, delete those rows (e.g. by `_kafka_offset`) or write to a
+  new table.
+- **Two writers for one partition:** exactly-once assumes a partition is written by one task at a
+  time, which Kafka Connect ensures, except for a "zombie" task on a worker that was cut off from
+  the group but still reaches LanceDB. LanceDB has no conditional commit to fence it off.
+- **Timeouts:** if a write times out (`lancedb.request.timeout.ms`) but LanceDB still commits it
+  afterwards, the retry may not see it yet and append it again. Keep the request timeout well
+  above your write latency.
+- **RTE (`lancedb.rte.enabled=true`):** no columns are added. Upserts on the primary key are
+  already idempotent: redelivered records are re-applied in order, so the final rows are the same.
+  Readers may briefly see an older value while a replay catches up.
 
 ## LanceDB-computed embeddings
 

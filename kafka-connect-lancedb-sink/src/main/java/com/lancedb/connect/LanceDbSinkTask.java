@@ -13,6 +13,7 @@ import com.lancedb.uniffi.IbmWatsonxEmbeddingConfig;
 import com.lancedb.uniffi.Lancedb;
 import com.lancedb.uniffi.MergeInsertOptions;
 import com.lancedb.uniffi.OpenAiEmbeddingConfig;
+import com.lancedb.uniffi.QueryOptions;
 import com.lancedb.uniffi.RteSharding;
 import com.lancedb.uniffi.RteWriteSpec;
 import com.lancedb.uniffi.SchemaField;
@@ -20,6 +21,10 @@ import com.lancedb.uniffi.SentenceTransformersConfig;
 import com.lancedb.uniffi.Table;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.connect.errors.ConnectException;
 import org.apache.kafka.connect.errors.DataException;
 import org.apache.kafka.connect.errors.RetriableException;
@@ -31,6 +36,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -42,6 +48,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -64,9 +72,35 @@ import java.util.concurrent.TimeoutException;
  * {@link RteShardRouter}), since one {@code mergeInsert} call must target a single shard, and a
  * table handle can only keep one shard writer open at a time -- it is closed (flushing it) before
  * switching shards. Upserts keyed on the primary key make redelivered records idempotent.
+ *
+ * <p>When {@link LanceDbSinkConnectorConfig#BATCH_TIMEOUT_MS_CONFIG} is positive, records are
+ * buffered across {@link #put} calls and written once {@link LanceDbSinkConnectorConfig#BATCH_SIZE_CONFIG}
+ * records are buffered or the oldest one has waited the timeout, whichever comes first; a timer
+ * writes the buffer when no {@code put} arrives in time. {@link #preCommit} then only hands Connect
+ * the offsets of written records, so buffering keeps delivery at-least-once.
+ *
+ * <p>With {@link LanceDbSinkConnectorConfig#DELIVERY_GUARANTEE_CONFIG} set to {@code exactly-once},
+ * the append path also stores each row's source topic, partition and offset in the row itself, so
+ * they are committed atomically with it (a LanceDB {@code add} is one commit). The first time a
+ * partition's records reach a table after an assignment, the task reads back the highest offset
+ * already in that table for the partition, then skips every record at or below it. Rows of one
+ * partition are always written to a table in offset order, so that highest offset is exactly the
+ * point up to which the partition was written. The RTE path needs none of this: its upserts on
+ * the primary key are idempotent.
  */
 public class LanceDbSinkTask extends SinkTask {
     private static final Logger log = LoggerFactory.getLogger(LanceDbSinkTask.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** Exactly-once columns: where each appended row came from in Kafka. */
+    static final String KAFKA_TOPIC_COLUMN = "_kafka_topic";
+    static final String KAFKA_PARTITION_COLUMN = "_kafka_partition";
+    static final String KAFKA_OFFSET_COLUMN = "_kafka_offset";
+    /**
+     * Up to this many rows past the read-back starting offset, the highest offset is found with one
+     * query; beyond it (e.g. a consumer group reset to an old offset), with counts, by bisection.
+     */
+    long watermarkScanLimit = 10_000L;
 
     private LanceDbSinkConnectorConfig config;
     private TableSchemaEvolver schemaEvolver;
@@ -92,8 +126,47 @@ public class LanceDbSinkTask extends SinkTask {
      */
     private ScheduledExecutorService rteFlushScheduler;
     /**
+     * Records received by {@link #put} but not yet written, in arrival order. Only used when
+     * {@link LanceDbSinkConnectorConfig#getBatchTimeoutMs()} is positive.
+     */
+    private final List<SinkRecord> buffer = new ArrayList<>();
+    /** {@link System#nanoTime()} when the oldest record of {@link #buffer} was buffered. */
+    private long bufferStartNanos;
+    /** Next offset to commit per partition: one past the last record written (or skipped). */
+    private final Map<TopicPartition, OffsetAndMetadata> writtenOffsets = new HashMap<>();
+    /** Writes the buffer once its oldest record reaches the batch timeout, without a put(). */
+    private ScheduledThreadPoolExecutor batchTimeoutScheduler;
+    /** The pending timeout write of {@link #batchTimeoutScheduler}, if any. */
+    private ScheduledFuture<?> batchTimeoutFlush;
+    /**
+     * A non-retriable failure of a timer-driven write, rethrown by the next {@link #put} or
+     * {@link #preCommit} since the timer thread cannot fail the task itself.
+     */
+    private RuntimeException batchTimeoutFailure;
+    /**
+     * Exactly-once only: per table, per source partition, what is known to be written there. Loaded
+     * from the table on the partition's first record, then kept up to date by every write; dropped
+     * when the partition is revoked or a write to the table fails, to be read back again.
+     */
+    private final Map<String, Map<TopicPartition, Watermark>> watermarksByTable = new HashMap<>();
+
+    /**
+     * Rows of one source partition in one table: those at or above {@code floor} are known; the
+     * highest of their offsets is {@code lastWritten} ({@code floor - 1} if there are none).
+     */
+    private static final class Watermark {
+        final long floor;
+        long lastWritten;
+
+        Watermark(long floor, long lastWritten) {
+            this.floor = floor;
+            this.lastWritten = lastWritten;
+        }
+    }
+    /**
      * Guards the table handles and the maps above: {@link #put} and {@link #stop} run on the
-     * worker's task thread, the periodic RTE flush on {@link #rteFlushScheduler}'s thread.
+     * worker's task thread, the periodic RTE flush on {@link #rteFlushScheduler}'s thread and the
+     * batch timeout write on {@link #batchTimeoutScheduler}'s.
      */
     private final Object lock = new Object();
 
@@ -114,6 +187,27 @@ public class LanceDbSinkTask extends SinkTask {
         log.info("Connected to LanceDB at '{}'", config.getUri());
         registerEmbeddingProviderIfConfigured();
         startRteFlushScheduler();
+        startBatchTimeoutScheduler();
+    }
+
+    private boolean isBuffering() {
+        return config.getBatchTimeoutMs() > 0;
+    }
+
+    private void startBatchTimeoutScheduler() {
+        if (!isBuffering()) {
+            return; // Every put() is written right away.
+        }
+        batchTimeoutScheduler = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "lancedb-batch-timeout");
+            thread.setDaemon(true);
+            return thread;
+        });
+        // On stop(), drop pending timeouts but let a write in progress finish.
+        batchTimeoutScheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        batchTimeoutScheduler.setRemoveOnCancelPolicy(true);
+        log.info("Buffering up to {} records or {} ms before writing to LanceDB",
+                config.getBatchSize(), config.getBatchTimeoutMs());
     }
 
     private void startRteFlushScheduler() {
@@ -254,11 +348,195 @@ public class LanceDbSinkTask extends SinkTask {
 
     @Override
     public void put(Collection<SinkRecord> records) {
-        if (records.isEmpty()) {
+        // Validate up front, so a bad record fails this put() rather than a later, buffered write.
+        for (SinkRecord record : records) {
+            if (record.value() != null) {
+                requireVector(record);
+            }
+        }
+        if (!isBuffering()) {
+            if (records.isEmpty()) {
+                return;
+            }
+            synchronized (lock) {
+                writeRecords(records);
+            }
             return;
         }
         synchronized (lock) {
-            writeRecords(records);
+            rethrowBatchTimeoutFailure();
+            bufferAndMaybeWrite(records);
+        }
+    }
+
+    /**
+     * Adds {@code records} to the buffer, then writes the whole buffer if it holds at least
+     * {@link LanceDbSinkConnectorConfig#getBatchSize()} records or its oldest record has waited
+     * {@link LanceDbSinkConnectorConfig#getBatchTimeoutMs()}; otherwise leaves it to a later
+     * put() or to the timer.
+     */
+    private void bufferAndMaybeWrite(Collection<SinkRecord> records) {
+        if (buffer.isEmpty()) {
+            bufferStartNanos = System.nanoTime();
+        }
+        buffer.addAll(records);
+        try {
+            if (buffer.size() >= config.getBatchSize() || batchTimeoutRemainingNanos() <= 0) {
+                writeBuffer();
+            }
+        } catch (RetriableException e) {
+            // Connect redelivers this same put() after backing off: take its records back out so
+            // they are not buffered twice. Older records stay buffered for the retry.
+            buffer.subList(buffer.size() - records.size(), buffer.size()).clear();
+            throw e;
+        } finally {
+            if (!buffer.isEmpty()) {
+                scheduleBatchTimeoutFlush();
+            }
+        }
+    }
+
+    private long batchTimeoutRemainingNanos() {
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(config.getBatchTimeoutMs());
+        return timeoutNanos - (System.nanoTime() - bufferStartNanos);
+    }
+
+    /** Arms the timer for the current buffer, unless a timeout write is already pending. */
+    private void scheduleBatchTimeoutFlush() {
+        if (batchTimeoutFlush != null && !batchTimeoutFlush.isDone()) {
+            return;
+        }
+        batchTimeoutFlush = batchTimeoutScheduler.schedule(
+                this::flushOnBatchTimeout, Math.max(0L, batchTimeoutRemainingNanos()), TimeUnit.NANOSECONDS);
+    }
+
+    private void cancelBatchTimeoutFlush() {
+        if (batchTimeoutFlush != null) {
+            batchTimeoutFlush.cancel(false);
+            batchTimeoutFlush = null;
+        }
+    }
+
+    /**
+     * Runs on {@link #batchTimeoutScheduler}: writes the buffer if its oldest record has waited
+     * the batch timeout. A retriable failure is retried after another timeout (the buffer is
+     * kept, and the next put() also retries it); any other failure is kept for the next put() or
+     * preCommit() to rethrow, failing the task.
+     */
+    void flushOnBatchTimeout() {
+        synchronized (lock) {
+            // A put() may have written the buffer, and maybe started a new one, while this run
+            // waited for the lock: that newer buffer has its own timer.
+            if (buffer.isEmpty() || batchTimeoutFailure != null || batchTimeoutRemainingNanos() > 0) {
+                return;
+            }
+            try {
+                writeBuffer();
+            } catch (RetriableException e) {
+                log.warn("Failed to write {} buffered record(s) on batch timeout; retrying in {} ms",
+                        buffer.size(), config.getBatchTimeoutMs(), e);
+                batchTimeoutFlush = batchTimeoutScheduler.schedule(
+                        this::flushOnBatchTimeout, config.getBatchTimeoutMs(), TimeUnit.MILLISECONDS);
+            } catch (RuntimeException e) {
+                log.error("Failed to write {} buffered record(s) on batch timeout", buffer.size(), e);
+                batchTimeoutFailure = e;
+            }
+        }
+    }
+
+    private void rethrowBatchTimeoutFailure() {
+        if (batchTimeoutFailure != null) {
+            throw new ConnectException(
+                    "A buffered write triggered by " + LanceDbSinkConnectorConfig.BATCH_TIMEOUT_MS_CONFIG
+                            + " failed",
+                    batchTimeoutFailure);
+        }
+    }
+
+    /**
+     * Writes every buffered record, then empties the buffer and records their offsets as
+     * committable. On failure the buffer is left as it was.
+     */
+    private void writeBuffer() {
+        cancelBatchTimeoutFlush();
+        if (buffer.isEmpty()) {
+            return;
+        }
+        writeRecords(buffer);
+        for (SinkRecord record : buffer) {
+            writtenOffsets.merge(
+                    sourcePartition(record),
+                    new OffsetAndMetadata(sourceOffset(record) + 1),
+                    (a, b) -> a.offset() >= b.offset() ? a : b);
+        }
+        buffer.clear();
+    }
+
+    /**
+     * With buffering, commits only the offsets of records already written to LanceDB: buffered
+     * ones are redelivered after a restart or rebalance. Without it, every record handed to put()
+     * has been written by the time Connect calls this.
+     */
+    @Override
+    public Map<TopicPartition, OffsetAndMetadata> preCommit(Map<TopicPartition, OffsetAndMetadata> currentOffsets) {
+        if (!isBuffering()) {
+            return super.preCommit(currentOffsets);
+        }
+        synchronized (lock) {
+            rethrowBatchTimeoutFailure();
+            Map<TopicPartition, OffsetAndMetadata> committable = new HashMap<>();
+            for (TopicPartition partition : currentOffsets.keySet()) {
+                OffsetAndMetadata written = writtenOffsets.get(partition);
+                if (written != null) {
+                    committable.put(partition, written);
+                }
+            }
+            return committable;
+        }
+    }
+
+    /**
+     * Drops the buffered records of partitions this task no longer owns: their offsets were not
+     * committed, so the partitions' new owner reads them again.
+     */
+    @Override
+    public void close(Collection<TopicPartition> partitions) {
+        synchronized (lock) {
+            Set<TopicPartition> closed = new HashSet<>(partitions);
+            // Another task may write these partitions next: read their watermarks back if they return.
+            for (Map<TopicPartition, Watermark> watermarks : watermarksByTable.values()) {
+                watermarks.keySet().removeAll(closed);
+            }
+            if (!isBuffering()) {
+                return;
+            }
+            int before = buffer.size();
+            buffer.removeIf(record -> closed.contains(sourcePartition(record)));
+            if (buffer.size() < before) {
+                log.info("Dropped {} buffered record(s) of revoked partitions {}; they will be redelivered",
+                        before - buffer.size(), closed);
+            }
+            writtenOffsets.keySet().removeAll(closed);
+            if (buffer.isEmpty()) {
+                cancelBatchTimeoutFlush();
+            }
+        }
+    }
+
+    /** The record's partition as Connect tracks its offsets: before any SMT renamed its topic. */
+    private static TopicPartition sourcePartition(SinkRecord record) {
+        try {
+            return new TopicPartition(record.originalTopic(), record.originalKafkaPartition());
+        } catch (NoSuchMethodError e) { // Connect worker older than 3.6
+            return new TopicPartition(record.topic(), record.kafkaPartition());
+        }
+    }
+
+    private static long sourceOffset(SinkRecord record) {
+        try {
+            return record.originalKafkaOffset();
+        } catch (NoSuchMethodError e) { // Connect worker older than 3.6
+            return record.kafkaOffset();
         }
     }
 
@@ -269,7 +547,6 @@ public class LanceDbSinkTask extends SinkTask {
                 log.warn("Skipping tombstone record ({})", describe(record));
                 continue;
             }
-            requireVector(record);
             String tableName = config.tableNameForTopic(record.topic());
             recordsByTable.computeIfAbsent(tableName, name -> new ArrayList<>()).add(record);
         }
@@ -345,6 +622,11 @@ public class LanceDbSinkTask extends SinkTask {
             String dest = config.getEmbeddingDestField();
             columns.add(dest != null ? dest : config.getEmbeddingSourceField() + "_embedding");
         }
+        if (isExactlyOnceAppend()) {
+            columns.add(KAFKA_TOPIC_COLUMN);
+            columns.add(KAFKA_PARTITION_COLUMN);
+            columns.add(KAFKA_OFFSET_COLUMN);
+        }
         if (config.isRteEnabled()) {
             columns.add(config.getRtePrimaryKey());
             RteShardRouter router = rteRoutersByName.get(tableName);
@@ -372,13 +654,149 @@ public class LanceDbSinkTask extends SinkTask {
         }
     }
 
-    /** The classic write path: appends every row with {@code Table.add}. */
+    private boolean isExactlyOnceAppend() {
+        return config.getDeliveryGuarantee() == LanceDbSinkConnectorConfig.DeliveryGuarantee.EXACTLY_ONCE
+                && !config.isRteEnabled();
+    }
+
+    /**
+     * The classic write path: appends every row with {@code Table.add}. With exactly-once, records
+     * already in the table are skipped and every row carries its Kafka coordinates.
+     */
     private void append(String tableName, Table table, List<SinkRecord> records) {
-        List<String> rows = new ArrayList<>(records.size());
-        for (SinkRecord record : records) {
-            rows.add(RecordConverter.toJsonRow(record));
+        if (!isExactlyOnceAppend()) {
+            List<String> rows = new ArrayList<>(records.size());
+            for (SinkRecord record : records) {
+                rows.add(RecordConverter.toJsonRow(record));
+            }
+            writeInBatches(tableName, rows, batch -> table.add(batch));
+            return;
         }
-        writeInBatches(tableName, rows, batch -> table.add(batch));
+
+        List<SinkRecord> toWrite = skipAlreadyWritten(tableName, table, records);
+        if (toWrite.isEmpty()) {
+            return;
+        }
+        List<String> rows = new ArrayList<>(toWrite.size());
+        for (SinkRecord record : toWrite) {
+            ObjectNode row = (ObjectNode) RecordConverter.toJsonObject(record);
+            TopicPartition partition = sourcePartition(record);
+            row.put(KAFKA_TOPIC_COLUMN, partition.topic());
+            row.put(KAFKA_PARTITION_COLUMN, partition.partition());
+            row.put(KAFKA_OFFSET_COLUMN, sourceOffset(record));
+            rows.add(row.toString());
+        }
+        try {
+            writeInBatches(tableName, rows, batch -> table.add(batch));
+        } catch (RuntimeException e) {
+            // Some batches may have been committed: learn how far from the table itself next time.
+            watermarksByTable.remove(tableName);
+            throw e;
+        }
+        Map<TopicPartition, Watermark> watermarks = watermarksByTable.get(tableName);
+        for (SinkRecord record : toWrite) {
+            Watermark watermark = watermarks.get(sourcePartition(record));
+            watermark.lastWritten = Math.max(watermark.lastWritten, sourceOffset(record));
+        }
+    }
+
+    /** Drops the records whose offset is at or below what {@code table} already holds. */
+    private List<SinkRecord> skipAlreadyWritten(String tableName, Table table, List<SinkRecord> records) {
+        Map<TopicPartition, Watermark> watermarks =
+                watermarksByTable.computeIfAbsent(tableName, name -> new HashMap<>());
+        List<SinkRecord> toWrite = new ArrayList<>(records.size());
+        for (SinkRecord record : records) {
+            TopicPartition partition = sourcePartition(record);
+            long offset = sourceOffset(record);
+            Watermark watermark = watermarks.get(partition);
+            if (watermark == null || offset < watermark.floor) {
+                watermark = new Watermark(offset, lastWrittenOffset(tableName, table, partition, offset));
+                watermarks.put(partition, watermark);
+                if (watermark.lastWritten >= offset) {
+                    log.info("LanceDB table '{}' already holds {} up to offset {}; skipping records up to it",
+                            tableName, partition, watermark.lastWritten);
+                }
+            }
+            if (offset > watermark.lastWritten) {
+                toWrite.add(record);
+            } else {
+                log.debug("Skipping record already in LanceDB table '{}' ({})", tableName, describe(record));
+            }
+        }
+        return toWrite;
+    }
+
+    /**
+     * The highest {@link #KAFKA_OFFSET_COLUMN} of {@code partition}'s rows in {@code table} that is
+     * at least {@code from}, or {@code from - 1} if there is none. {@code from} is the first offset
+     * the task sees after an assignment, i.e. the committed one, so usually only the rows written
+     * since the last offset commit match.
+     */
+    private long lastWrittenOffset(String tableName, Table table, TopicPartition partition, long from) {
+        String what = "read the last offset of " + partition + " written to LanceDB table '" + tableName + "'";
+        String partitionFilter = KAFKA_TOPIC_COLUMN + " = '" + partition.topic().replace("'", "''") + "' AND "
+                + KAFKA_PARTITION_COLUMN + " = " + partition.partition() + " AND " + KAFKA_OFFSET_COLUMN + " >= ";
+        long matching = awaitOperation(table.countRowsWithFilter(partitionFilter + from), what);
+        if (matching == 0) {
+            return from - 1;
+        }
+        if (matching <= watermarkScanLimit) {
+            List<String> rows = awaitOperation(
+                    table.queryWithOptions(new QueryOptions(
+                            partitionFilter + from, List.of(KAFKA_OFFSET_COLUMN), (int) matching, null)),
+                    what);
+            long max = from - 1;
+            for (String row : rows) {
+                try {
+                    max = Math.max(max, MAPPER.readTree(row).get(KAFKA_OFFSET_COLUMN).asLong());
+                } catch (Exception e) {
+                    throw new ConnectException("Failed to " + what + ": unexpected row " + row, e);
+                }
+            }
+            return max;
+        }
+        // Gallop then bisect: rows exist at or above `low`, none at or above `high`.
+        long low = from;
+        long step = watermarkScanLimit;
+        long high = from + step;
+        while (awaitOperation(table.countRowsWithFilter(partitionFilter + high), what) > 0) {
+            low = high;
+            step = Math.multiplyExact(step, 2L);
+            high = Math.addExact(from, step);
+        }
+        while (high - low > 1) {
+            long mid = low + (high - low) / 2;
+            if (awaitOperation(table.countRowsWithFilter(partitionFilter + mid), what) > 0) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    /** Adds the exactly-once columns {@code table} is missing; rows already there get nulls. */
+    private void ensureKafkaColumns(String tableName, Table table) {
+        Set<String> existing = new HashSet<>();
+        for (SchemaField field : awaitOperation(table.schema(), "read the schema of LanceDB table '" + tableName + "'")) {
+            existing.add(field.name());
+        }
+        List<SchemaField> missing = new ArrayList<>();
+        if (!existing.contains(KAFKA_TOPIC_COLUMN)) {
+            missing.add(new SchemaField(KAFKA_TOPIC_COLUMN, new DataType.Utf8(), true));
+        }
+        if (!existing.contains(KAFKA_PARTITION_COLUMN)) {
+            missing.add(new SchemaField(KAFKA_PARTITION_COLUMN, new DataType.Int32(), true));
+        }
+        if (!existing.contains(KAFKA_OFFSET_COLUMN)) {
+            missing.add(new SchemaField(KAFKA_OFFSET_COLUMN, new DataType.Int64(), true));
+        }
+        if (missing.isEmpty()) {
+            return;
+        }
+        log.info("Adding exactly-once columns {} to LanceDB table '{}'",
+                missing.stream().map(SchemaField::name).toList(), tableName);
+        awaitOperation(table.addColumns(missing), "add exactly-once columns to LanceDB table '" + tableName + "'");
     }
 
     /**
@@ -518,6 +936,14 @@ public class LanceDbSinkTask extends SinkTask {
             return existing;
         }
         Table table = openOrCreateTable(tableName, sampleRecord);
+        if (isExactlyOnceAppend()) {
+            try {
+                ensureKafkaColumns(tableName, table);
+            } catch (RuntimeException e) {
+                closeQuietly(table);
+                throw e;
+            }
+        }
         if (config.isRteEnabled()) {
             try {
                 rteRoutersByName.put(tableName, prepareRte(tableName, table));
@@ -728,6 +1154,7 @@ public class LanceDbSinkTask extends SinkTask {
     public void stop() {
         // Outside the lock: a flush in progress holds it until it completes.
         stopRteFlushScheduler();
+        stopBatchTimeoutScheduler();
         synchronized (lock) {
             closeTablesAndConnection();
         }
@@ -749,6 +1176,26 @@ public class LanceDbSinkTask extends SinkTask {
         rteFlushScheduler = null;
     }
 
+    /**
+     * Records still buffered are not written: their offsets were never committed, so they are
+     * redelivered when the task restarts.
+     */
+    private void stopBatchTimeoutScheduler() {
+        if (batchTimeoutScheduler == null) {
+            return;
+        }
+        batchTimeoutScheduler.shutdown();
+        try {
+            if (!batchTimeoutScheduler.awaitTermination(config.getRequestTimeoutMs(), TimeUnit.MILLISECONDS)) {
+                batchTimeoutScheduler.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            batchTimeoutScheduler.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        batchTimeoutScheduler = null;
+    }
+
     /** Closing the RTE shard writers below also flushes whatever the timer had not yet. */
     private void closeTablesAndConnection() {
         for (Map.Entry<String, Table> entry : tablesByName.entrySet()) {
@@ -766,6 +1213,14 @@ public class LanceDbSinkTask extends SinkTask {
         rteRoutersByName.clear();
         rteOpenShardByName.clear();
         rteTablesToFlush.clear();
+        if (!buffer.isEmpty()) {
+            log.info("Stopping with {} unwritten buffered record(s); they will be redelivered", buffer.size());
+        }
+        buffer.clear();
+        writtenOffsets.clear();
+        watermarksByTable.clear();
+        batchTimeoutFlush = null;
+        batchTimeoutFailure = null;
         if (schemaEvolver != null) {
             schemaEvolver.clear();
         }

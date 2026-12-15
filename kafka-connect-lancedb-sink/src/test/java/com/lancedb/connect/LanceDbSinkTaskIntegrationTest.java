@@ -6,6 +6,8 @@ import com.lancedb.uniffi.QueryOptions;
 import com.lancedb.uniffi.RteSharding;
 import com.lancedb.uniffi.RteWriteSpec;
 import com.lancedb.uniffi.Table;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
@@ -78,6 +80,255 @@ class LanceDbSinkTaskIntegrationTest {
                 assertTrue(nearest.get(0).contains("first item"));
             }
         }
+    }
+
+    private static LanceDbSinkTask startBufferingTask(Path dbDir, String batchSize, String batchTimeoutMs) {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.BATCH_SIZE_CONFIG, batchSize);
+        props.put(LanceDbSinkConnectorConfig.BATCH_TIMEOUT_MS_CONFIG, batchTimeoutMs);
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        return task;
+    }
+
+    private static SinkRecord item(long offset) {
+        return record("items", offset, Map.of("id", (int) offset, "vector", List.of(0.1, 0.2)));
+    }
+
+    private static long countRows(Path dbDir) throws Exception {
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()))) {
+            if (!await(connection.tableNames()).contains("items")) {
+                return 0L;
+            }
+            try (Table table = await(connection.openTable("items"))) {
+                return await(table.countRows());
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof com.lancedb.uniffi.Error.TableNotFound) {
+                    return 0L; // Listed, but the task's timer thread is still creating it.
+                }
+                throw e;
+            }
+        }
+    }
+
+    private static final TopicPartition ITEMS_0 = new TopicPartition("items", 0);
+
+    @Test
+    void batchTimeoutBuffersUntilBatchSizeIsReached(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startBufferingTask(dbDir, "3", "60000");
+        try {
+            task.put(List.of(item(0), item(1)));
+            assertEquals(0L, countRows(dbDir));
+            // Nothing written yet: no offset is committable.
+            assertTrue(task.preCommit(Map.of(ITEMS_0, new OffsetAndMetadata(2))).isEmpty());
+
+            task.put(List.of(item(2), item(3)));
+            assertEquals(4L, countRows(dbDir));
+            assertEquals(
+                    Map.of(ITEMS_0, new OffsetAndMetadata(4)),
+                    task.preCommit(Map.of(ITEMS_0, new OffsetAndMetadata(4))));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void batchTimeoutWritesOnItsOwnWithoutFurtherPuts(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startBufferingTask(dbDir, "1000", "300");
+        try {
+            task.put(List.of(item(0), item(1)));
+            assertEquals(0L, countRows(dbDir));
+
+            long seen = 0;
+            for (long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    seen < 2 && System.nanoTime() < deadline; ) {
+                Thread.sleep(100);
+                seen = countRows(dbDir);
+            }
+            assertEquals(2L, seen);
+            assertEquals(
+                    Map.of(ITEMS_0, new OffsetAndMetadata(2)),
+                    task.preCommit(Map.of(ITEMS_0, new OffsetAndMetadata(2))));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void batchTimeoutWritesOnPutOnceElapsed(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startBufferingTask(dbDir, "1000", "200");
+        try {
+            task.put(List.of(item(0)));
+            Thread.sleep(400);
+            // An empty put(), as Connect makes when idle, writes an expired buffer too.
+            task.put(List.of());
+            assertEquals(1L, countRows(dbDir));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void batchTimeoutDropsBufferedRecordsOfClosedPartitions(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startBufferingTask(dbDir, "1000", "500");
+        try {
+            task.put(List.of(item(0), item(1)));
+            task.close(List.of(ITEMS_0));
+            Thread.sleep(1000);
+            assertEquals(0L, countRows(dbDir));
+        } finally {
+            task.stop();
+        }
+    }
+
+    @Test
+    void batchTimeoutZeroWritesEveryPut(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startBufferingTask(dbDir, "1000", "0");
+        try {
+            task.put(List.of(item(0)));
+            assertEquals(1L, countRows(dbDir));
+            Map<TopicPartition, OffsetAndMetadata> current = Map.of(ITEMS_0, new OffsetAndMetadata(1));
+            assertEquals(current, task.preCommit(current));
+        } finally {
+            task.stop();
+        }
+    }
+
+    private static LanceDbSinkTask startExactlyOnceTask(Path dbDir) {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.DELIVERY_GUARANTEE_CONFIG, "exactly-once");
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        return task;
+    }
+
+    private static List<SinkRecord> items(long fromOffset, long toOffset) {
+        List<SinkRecord> records = new ArrayList<>();
+        for (long offset = fromOffset; offset < toOffset; offset++) {
+            records.add(item(offset));
+        }
+        return records;
+    }
+
+    private static List<Long> storedOffsets(Path dbDir) throws Exception {
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            List<Long> offsets = new ArrayList<>();
+            for (String row : await(table.query())) {
+                com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(row);
+                assertEquals("items", node.get(LanceDbSinkTask.KAFKA_TOPIC_COLUMN).asText());
+                assertEquals(0, node.get(LanceDbSinkTask.KAFKA_PARTITION_COLUMN).asInt());
+                offsets.add(node.get(LanceDbSinkTask.KAFKA_OFFSET_COLUMN).asLong());
+            }
+            offsets.sort(null);
+            return offsets;
+        }
+    }
+
+    @Test
+    void exactlyOnceSkipsRecordsRedeliveredAfterARestart(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startExactlyOnceTask(dbDir);
+        try {
+            task.put(items(0, 3));
+        } finally {
+            task.stop(); // Crash before the offset commit: Connect redelivers from offset 0.
+        }
+
+        LanceDbSinkTask restarted = startExactlyOnceTask(dbDir);
+        try {
+            restarted.put(items(0, 5));
+            restarted.put(items(3, 5)); // A retried put() is skipped too.
+        } finally {
+            restarted.stop();
+        }
+        assertEquals(List.of(0L, 1L, 2L, 3L, 4L), storedOffsets(dbDir));
+    }
+
+    @Test
+    void exactlyOnceReadsTheLastOffsetBackAfterAReassignment(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startExactlyOnceTask(dbDir);
+        try {
+            task.put(items(0, 4));
+            task.close(List.of(ITEMS_0));
+            // Reassigned from an older committed offset, while the table holds up to offset 3.
+            task.put(items(2, 6));
+        } finally {
+            task.stop();
+        }
+        assertEquals(List.of(0L, 1L, 2L, 3L, 4L, 5L), storedOffsets(dbDir));
+    }
+
+    @Test
+    void exactlyOnceFindsTheLastOffsetByBisectionFarPastTheCommittedOne(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask task = startExactlyOnceTask(dbDir);
+        try {
+            task.put(items(0, 40));
+        } finally {
+            task.stop();
+        }
+
+        LanceDbSinkTask restarted = startExactlyOnceTask(dbDir);
+        restarted.watermarkScanLimit = 3; // Force counts and bisection instead of one query.
+        try {
+            restarted.put(items(5, 45));
+        } finally {
+            restarted.stop();
+        }
+        List<Long> expected = new ArrayList<>();
+        for (long offset = 0; offset < 45; offset++) {
+            expected.add(offset);
+        }
+        assertEquals(expected, storedOffsets(dbDir));
+    }
+
+    @Test
+    void exactlyOnceAddsItsColumnsToAnExistingTable(@TempDir Path dbDir) throws Exception {
+        LanceDbSinkTask atLeastOnce = startBufferingTask(dbDir, "1000", "0");
+        try {
+            atLeastOnce.put(items(0, 2));
+        } finally {
+            atLeastOnce.stop();
+        }
+
+        LanceDbSinkTask task = startExactlyOnceTask(dbDir);
+        try {
+            task.put(items(0, 3)); // Older rows have no offsets: nothing can be skipped.
+        } finally {
+            task.stop();
+        }
+        assertEquals(5L, countRows(dbDir));
+        try (Connection connection = await(Lancedb.connect(dbDir.toString()));
+                Table table = await(connection.openTable("items"))) {
+            assertEquals(3L, await(table.countRowsWithFilter(LanceDbSinkTask.KAFKA_OFFSET_COLUMN + " IS NOT NULL")));
+        }
+    }
+
+    @Test
+    void exactlyOnceWithBufferingSkipsRedeliveredRecords(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = new HashMap<>();
+        props.put(LanceDbSinkConnectorConfig.URI_CONFIG, dbDir.toString());
+        props.put(LanceDbSinkConnectorConfig.DELIVERY_GUARANTEE_CONFIG, "exactly-once");
+        props.put(LanceDbSinkConnectorConfig.BATCH_SIZE_CONFIG, "3");
+        props.put(LanceDbSinkConnectorConfig.BATCH_TIMEOUT_MS_CONFIG, "60000");
+        LanceDbSinkTask task = new LanceDbSinkTask();
+        task.start(props);
+        try {
+            task.put(items(0, 3)); // Written: the batch is full.
+            task.put(items(3, 4)); // Buffered.
+        } finally {
+            task.stop();
+        }
+
+        LanceDbSinkTask restarted = new LanceDbSinkTask();
+        restarted.start(props);
+        try {
+            restarted.put(items(0, 4));
+        } finally {
+            restarted.stop();
+        }
+        assertEquals(List.of(0L, 1L, 2L, 3L), storedOffsets(dbDir));
     }
 
     @Test

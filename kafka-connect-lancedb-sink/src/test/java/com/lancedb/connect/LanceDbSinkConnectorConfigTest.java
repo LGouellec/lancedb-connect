@@ -63,6 +63,34 @@ class LanceDbSinkConnectorConfigTest {
     }
 
     @Test
+    void deliveryGuaranteeDefaultsToAtLeastOnce() {
+        Map<String, String> props = minimalProps();
+        assertEquals(
+                LanceDbSinkConnectorConfig.DeliveryGuarantee.AT_LEAST_ONCE,
+                new LanceDbSinkConnectorConfig(props).getDeliveryGuarantee());
+
+        props.put(LanceDbSinkConnectorConfig.DELIVERY_GUARANTEE_CONFIG, "exactly-once");
+        assertEquals(
+                LanceDbSinkConnectorConfig.DeliveryGuarantee.EXACTLY_ONCE,
+                new LanceDbSinkConnectorConfig(props).getDeliveryGuarantee());
+
+        props.put(LanceDbSinkConnectorConfig.DELIVERY_GUARANTEE_CONFIG, "at-most-once");
+        assertThrows(ConfigException.class, () -> new LanceDbSinkConnectorConfig(props));
+    }
+
+    @Test
+    void batchTimeoutDefaultsToZeroAndRejectsNegatives() {
+        Map<String, String> props = minimalProps();
+        assertEquals(0L, new LanceDbSinkConnectorConfig(props).getBatchTimeoutMs());
+
+        props.put(LanceDbSinkConnectorConfig.BATCH_TIMEOUT_MS_CONFIG, "2000");
+        assertEquals(2000L, new LanceDbSinkConnectorConfig(props).getBatchTimeoutMs());
+
+        props.put(LanceDbSinkConnectorConfig.BATCH_TIMEOUT_MS_CONFIG, "-1");
+        assertThrows(ConfigException.class, () -> new LanceDbSinkConnectorConfig(props));
+    }
+
+    @Test
     void rteFlushIntervalDefaultsToZeroAndRejectsNegatives() {
         Map<String, String> props = minimalProps();
         assertEquals(0L, new LanceDbSinkConnectorConfig(props).getRteFlushIntervalMs());
