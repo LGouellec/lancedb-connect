@@ -123,6 +123,21 @@ class SchemaEvolutionIntegrationTest {
     }
 
     @Test
+    void addDropKeepsTheExactlyOnceColumns(@TempDir Path dbDir) throws Exception {
+        Map<String, String> props = props(dbDir, "add-drop");
+        props.put(LanceDbSinkConnectorConfig.DELIVERY_GUARANTEE_CONFIG, "exactly-once");
+        runTask(props, List.of(v1(0, 1, "a"), v1(1, 2, "b"), v2(2, 3, "c")));
+        // Redelivered after a restart: nothing is appended twice.
+        runTask(props, List.of(v1(0, 1, "a"), v1(1, 2, "b"), v2(2, 3, "c"), v2(3, 4, "d")));
+
+        assertEquals(
+                List.of("id", "vector", LanceDbSinkTask.KAFKA_TOPIC_COLUMN, LanceDbSinkTask.KAFKA_PARTITION_COLUMN,
+                        LanceDbSinkTask.KAFKA_OFFSET_COLUMN, "category"),
+                columns(dbDir));
+        assertEquals(4, rows(dbDir).size());
+    }
+
+    @Test
     void addDropNeverDropsForSchemalessRecords(@TempDir Path dbDir) throws Exception {
         runTask(props(dbDir, "add-drop"), List.of(
                 schemaless(0, Map.of("id", 1, "name", "a", "vector", List.of(1.0, 0.0))),

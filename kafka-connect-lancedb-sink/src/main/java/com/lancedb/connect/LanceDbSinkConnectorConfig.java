@@ -117,7 +117,40 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
     public static final int BATCH_SIZE_DEFAULT = 1000;
     private static final String BATCH_SIZE_DOC =
             "Maximum number of rows to send to LanceDB in a single add() call. Records handed to "
-                    + "put() are chunked into batches of at most this size per destination table.";
+                    + "put() are chunked into batches of at most this size per destination table. "
+                    + "With lancedb.batch.timeout.ms > 0, it is also the number of buffered "
+                    + "records that triggers a write.";
+
+    public enum DeliveryGuarantee {
+        /** A restart after a partial failure may write some records twice. */
+        AT_LEAST_ONCE,
+        /** Every record ends up in LanceDB exactly once, even across restarts and rebalances. */
+        EXACTLY_ONCE
+    }
+
+    public static final String DELIVERY_GUARANTEE_CONFIG = "lancedb.delivery.guarantee";
+    private static final String DELIVERY_GUARANTEE_DEFAULT = "at-least-once";
+    private static final String DELIVERY_GUARANTEE_DOC =
+            "at-least-once (default) or exactly-once. With exactly-once on the append path, every "
+                    + "row also stores its source Kafka topic, partition and offset (columns "
+                    + "_kafka_topic, _kafka_partition, _kafka_offset, added to existing tables if "
+                    + "missing), written in the same commit as the row. When a partition is "
+                    + "(re)assigned, the task reads back the last offset written to each table and "
+                    + "skips records already there, so redelivered records are never appended twice. "
+                    + "With lancedb.rte.enabled=true, upserts on the primary key are already "
+                    + "idempotent, so no columns are added.";
+
+    public static final String BATCH_TIMEOUT_MS_CONFIG = "lancedb.batch.timeout.ms";
+    public static final long BATCH_TIMEOUT_MS_DEFAULT = 0L;
+    private static final String BATCH_TIMEOUT_MS_DOC =
+            "Maximum time, in milliseconds, a record may wait in the task's buffer before it is "
+                    + "written to LanceDB. When > 0, records are buffered across put() calls and "
+                    + "written once " + BATCH_SIZE_CONFIG + " records are buffered or the oldest "
+                    + "buffered record has waited this long, whichever comes first; a timer writes "
+                    + "the buffer even when no further put() call arrives. Offsets are only "
+                    + "committed for written records, so delivery stays at-least-once. "
+                    + "0 (default) disables buffering: every put() call is written immediately and "
+                    + "only " + BATCH_SIZE_CONFIG + " applies.";
 
     public static final String CONNECT_TIMEOUT_MS_CONFIG = "lancedb.connect.timeout.ms";
     public static final long CONNECT_TIMEOUT_MS_DEFAULT = 30_000L;
@@ -455,6 +488,20 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
                     ConfigDef.Range.atLeast(1),
                     Importance.MEDIUM,
                     BATCH_SIZE_DOC)
+            .define(
+                    DELIVERY_GUARANTEE_CONFIG,
+                    Type.STRING,
+                    DELIVERY_GUARANTEE_DEFAULT,
+                    ConfigDef.ValidString.in("at-least-once", "exactly-once"),
+                    Importance.MEDIUM,
+                    DELIVERY_GUARANTEE_DOC)
+            .define(
+                    BATCH_TIMEOUT_MS_CONFIG,
+                    Type.LONG,
+                    BATCH_TIMEOUT_MS_DEFAULT,
+                    ConfigDef.Range.atLeast(0L),
+                    Importance.MEDIUM,
+                    BATCH_TIMEOUT_MS_DOC)
             .define(
                     CONNECT_TIMEOUT_MS_CONFIG,
                     Type.LONG,
@@ -875,6 +922,16 @@ public class LanceDbSinkConnectorConfig extends AbstractConfig {
 
     public int getBatchSize() {
         return getInt(BATCH_SIZE_CONFIG);
+    }
+
+    public DeliveryGuarantee getDeliveryGuarantee() {
+        return DeliveryGuarantee.valueOf(
+                getString(DELIVERY_GUARANTEE_CONFIG).toUpperCase(Locale.ROOT).replace('-', '_'));
+    }
+
+    /** See {@link #BATCH_TIMEOUT_MS_CONFIG}; 0 disables buffering across put() calls. */
+    public long getBatchTimeoutMs() {
+        return getLong(BATCH_TIMEOUT_MS_CONFIG);
     }
 
     public long getConnectTimeoutMs() {
